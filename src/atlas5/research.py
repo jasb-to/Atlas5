@@ -18,7 +18,7 @@ from typing import Any
 from atlas5.market_data import DataError, SupabaseRest
 
 MODEL_ID = "atlas5_empirical_analogue"
-MODEL_REVISION = "0.1.0"
+MODEL_REVISION = "0.2.0"
 TIMEFRAME_MINUTES = 240
 HORIZON_BARS = 6
 FEATURE_LOOKBACK = 48
@@ -182,6 +182,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
     action = result["action"]
     thesis = (f"Empirical analogue model: {action}; estimated 24h net-of-cost direction "
               f"from {result['neighbours']} nearest historical states.")
+    plan = result.get("trade_plan") or {}
     evidence = {
         "model": MODEL_ID, "revision": MODEL_REVISION,
         "expected_return_24h": result["expected_return"],
@@ -190,6 +191,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "matured_training_samples": result["training_samples"],
         "median_up_return": result["median_up_return"],
         "median_down_return": result["median_down_return"],
+        "trade_plan": plan,
     }
     row = {
         "symbol": pair.split("/")[0], "timeframe": "4h",
@@ -202,9 +204,11 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
                              "The current sample is limited to available Kraken four-hour history."],
         "invalidation": "Re-evaluate on the next fully closed four-hour candle.",
         "what_changes_my_mind": "A new closed candle changes the nearest-neighbour distribution or expected net return.",
-        "proposed_entry": None, "proposed_stop": None, "proposed_target": None,
+        "proposed_entry": plan.get("entry") if plan.get("ready") else None,
+        "proposed_stop": plan.get("stop") if plan.get("ready") else None,
+        "proposed_target": plan.get("target1") if plan.get("ready") else None,
         "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
-        "prompt_version": "none_quantitative_v1", "bars_available": result["bars_available"],
+        "prompt_version": "empirical_trade_plan_v1", "bars_available": result["bars_available"],
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     body = json.dumps(row).encode()
@@ -229,10 +233,19 @@ def run_analysis() -> dict[str, Any]:
     cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(DEFAULT_COST_BPS))
     max_bars = int(os.getenv("ATLAS5_RESEARCH_MAX_BARS") or "5000")
     output = {}
+    from atlas5.trade_engine import build_trade_plan
     for pair in pairs:
         bars = _fetch_bars(db, pair, max_bars)
         result = predict(bars, cost_bps)
         if result.get("ready"):
+            if result["action"] in {"LONG", "SHORT"}:
+                plan = build_trade_plan(bars, result["action"], cost_bps)
+                result["trade_plan"] = plan
+                if not plan.get("ready"):
+                    result["action"] = "WAIT"
+                    result["trade_plan_rejection"] = plan.get("reason", "plan_not_valid")
+            else:
+                result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
             result["walk_forward"] = walk_forward_backtest(bars, cost_bps)
         output[pair] = result
         if result.get("ready"):
