@@ -295,9 +295,12 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
         held = offset + 1
         if managed["action"] == "EXIT":
             exit_reason = managed["reason"]
-            exit_price = float(managed.get("exit_price") or
-                               (managed["stop"] if managed["reason"] == "protective_or_trailing_stop_touched"
-                                else bar.close))
+            if managed["reason"] == "protective_or_trailing_stop_touched":
+                stop_level = float(managed["stop"])
+                gapped = (bar.open <= stop_level if side == "LONG" else bar.open >= stop_level)
+                exit_price = float(bar.open if gapped else stop_level)
+            else:
+                exit_price = float(managed.get("exit_price") or bar.close)
             break
         stop = float(managed.get("stop", stop))
         peak = float(managed.get("peak_price", peak))
@@ -318,7 +321,8 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
         stop_hit = bar.low <= initial_stop if side == "LONG" else bar.high >= initial_stop
         target_hit = bar.high >= target1 if side == "LONG" else bar.low <= target1
         if stop_hit:
-            fixed_exit, fixed_reason = initial_stop, "stop"
+            gapped = (bar.open <= initial_stop if side == "LONG" else bar.open >= initial_stop)
+            fixed_exit, fixed_reason = (float(bar.open) if gapped else initial_stop), "stop"
             break
         if target_hit:
             fixed_exit, fixed_reason = target1, "target1"
