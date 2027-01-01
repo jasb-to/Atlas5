@@ -6,6 +6,7 @@ import io
 import os
 import zipfile
 from pathlib import PurePosixPath
+from datetime import datetime, timezone
 from typing import Any
 
 from atlas5.market_data import (
@@ -31,7 +32,7 @@ def find_archive_member(names: list[str], pair: str, interval: int) -> str:
     matches = [
         name for name in names
         if PurePosixPath(name).name.upper().endswith(suffix)
-        and PurePosixPath(name).stem.upper() in aliases
+        and PurePosixPath(name).stem.upper().rsplit('_', 1)[0] in aliases
     ]
     if len(matches) != 1:
         raise DataError(
@@ -45,6 +46,7 @@ def import_archive(archive_path: str, db: SupabaseRest,
                    intervals: tuple[int, ...] = ARCHIVE_INTERVALS) -> dict[str, int]:
     """Stream selected 4h and daily CSVs from ZIP; never extract the whole archive."""
     totals: dict[str, int] = {}
+    started = datetime.now(timezone.utc)
     try:
         archive = zipfile.ZipFile(archive_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
@@ -88,9 +90,9 @@ def import_archive(archive_path: str, db: SupabaseRest,
                 totals[f"{pair}/{interval}"] = imported
 
     total = sum(totals.values())
-    now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    finished = datetime.now(timezone.utc)
     db.insert_run({
-        "started_at": now.isoformat(), "finished_at": now.isoformat(),
+        "started_at": started.isoformat(), "finished_at": finished.isoformat(),
         "status": "success", "candles_upserted": total,
         "error_summary": None,
     })
