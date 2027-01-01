@@ -54,7 +54,7 @@ Both production workflows use repository secrets SUPABASE_URL and SUPABASE_SERVI
 Optional repository variables:
 - ATLAS5_PAIRS: comma-separated Kraken pair names; defaults to the eight markets above.
 - ATLAS5_INTERVALS: Kraken minute intervals; default 60,240,1440.
-- ATLAS5_RETENTION_DAYS: market candle retention; default 730.
+- ATLAS5_RETENTION_DAYS: market candle retention; default 36500 days (approximately 100 years).
 - ATLAS5_RUN_RETENTION_DAYS: ingestion log retention; default 90.
 - ATLAS5_ROUND_TRIP_COST_BPS: model cost assumption; default 60 basis points.
 
