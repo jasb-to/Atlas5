@@ -9,12 +9,12 @@ Kraken USD spot markets:
 - ETH/USD (Ethereum)
 - SOL/USD (Solana)
 - SUI/USD
-- VIRTUAL/USD (Virtuals Protocol)
-- ZEC/USD (Zcash)
+- HYPE/USD (Hyperliquid)
+- NEAR/USD (NEAR Protocol)
 - DOGE/USD (Dogecoin)
 - LINK/USD (Chainlink)
 
-BTC and ETH remain the core benchmarks. The six additions are SOL, SUI, VIRTUAL, ZEC, DOGE and LINK. Kraken is the primary data source. No MEXC connection or exchange trading credentials are used.
+BTC and ETH remain the core benchmarks. The six additions are SOL, SUI, HYPE, NEAR, DOGE and LINK. Kraken is the primary data source. No MEXC connection or exchange trading credentials are used.
 
 ## Current pipeline
 
