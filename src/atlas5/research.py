@@ -143,12 +143,13 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, An
     }
 
 
-def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 5000) -> list[Bar]:
+def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 5000,
+                page_size: int = 1000) -> list[Bar]:
     """Fetch the most recent history with bounded PostgREST pages."""
     rows: list[dict[str, Any]] = []
     offset = 0
     while offset < limit:
-        page_limit = min(1000, limit - offset)
+        page_limit = min(page_size, limit - offset)
         query = urllib.parse.urlencode({
             "venue": "eq.kraken", "pair": f"eq.{pair}",
             "interval_minutes": f"eq.{TIMEFRAME_MINUTES}",
