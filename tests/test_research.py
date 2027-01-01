@@ -42,6 +42,11 @@ def test_predict_waits_for_sufficient_history_and_returns_valid_probabilities():
     assert abs(sum(probabilities) - 1) < 1e-5
     assert result["action"] in {"LONG", "SHORT", "WAIT"}
     assert result["training_samples"] >= 40
+    assert result["model_type"] == "regime_aware_three_expert_ensemble"
+    assert set(result["expert_votes"]) == {"trend", "momentum", "mean_reversion"}
+    assert result["expert_agreement"] in {0, 1, 2, 3}
+    assert result["regime"]["trend"] in {"BULLISH", "BEARISH", "RANGE"}
+    assert result["regime"]["volatility"] in {"EXPANDING", "CONTRACTING", "NORMAL"}
 
 
 def test_costs_are_included_in_action_threshold():
