@@ -13,7 +13,7 @@ def synthetic_bars(count=260):
         # both rising and falling historical outcomes without randomness.
         step = 0.0018 * math.sin(i / 5) + 0.0007 * math.cos(i / 13)
         price *= 1 + step
-        rows.append(Bar(start + timedelta(hours=i), price * 0.999,
+        rows.append(Bar(start + timedelta(hours=4 * i), price * 0.999,
                         price * 1.004, price * 0.996, price,
                         1000 + 200 * (1 + math.sin(i / 7))))
     return rows
