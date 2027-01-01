@@ -36,6 +36,6 @@ def test_fetch_bars_pages_newest_first_then_restores_chronological_order(monkeyp
         base = "https://example.supabase.co/rest/v1"
         key = "service-key"
 
-    bars = _fetch_bars(DB(), "XBT/USD", limit=3)
+    bars = _fetch_bars(DB(), "XBT/USD", limit=3, page_size=2)
     assert [bar.close for bar in bars] == [1, 2, 3]
     assert len(calls) == 2
