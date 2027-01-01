@@ -143,25 +143,36 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, An
     }
 
 
-def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 720) -> list[Bar]:
-    query = urllib.parse.urlencode({
-        "venue": "eq.kraken", "pair": f"eq.{pair}",
-        "interval_minutes": f"eq.{TIMEFRAME_MINUTES}",
-        "select": "open_time,open,high,low,close,volume",
-        "order": "open_time.asc", "limit": str(limit),
-    })
-    url = f"{db.base}/market_candles?{query}"
-    req = urllib.request.Request(url, headers={
-        "apikey": db.key, "Authorization": f"Bearer {db.key}",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            rows = json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        raise DataError(f"Could not read research bars for {pair}: {exc}") from exc
-    return [Bar(_dt(row["open_time"]), float(row["open"]), float(row["high"]),
-                float(row["low"]), float(row["close"]), float(row["volume"])) for row in rows]
-
+def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 5000) -> list[Bar]:
+    """Fetch the most recent history with bounded PostgREST pages."""
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while offset < limit:
+        page_limit = min(1000, limit - offset)
+        query = urllib.parse.urlencode({
+            "venue": "eq.kraken", "pair": f"eq.{pair}",
+            "interval_minutes": f"eq.{TIMEFRAME_MINUTES}",
+            "select": "open_time,open,high,low,close,volume",
+            "order": "open_time.desc", "limit": str(page_limit), "offset": str(offset),
+        })
+        url = f"{db.base}/market_candles?{query}"
+        req = urllib.request.Request(url, headers={
+            "apikey": db.key, "Authorization": f"Bearer {db.key}",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                page = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            raise DataError(f"Could not read research bars for {pair}: {exc}") from exc
+        if not isinstance(page, list):
+            raise DataError(f"Unexpected candle response for {pair}")
+        rows.extend(page)
+        if len(page) < page_limit:
+            break
+        offset += len(page)
+    rows.reverse()
+    return [Bar(_dt(row['open_time']), float(row['open']), float(row['high']),
+                float(row['low']), float(row['close']), float(row['volume'])) for row in rows]
 
 def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None:
     latest = _dt(result["latest_bar"])
@@ -215,9 +226,10 @@ def run_analysis() -> dict[str, Any]:
     pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,VIRTUAL/USD,ZEC/USD,DOGE/USD,LINK/USD"
     pairs = [p.strip() for p in pairs_raw.split(",") if p.strip()]
     cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(DEFAULT_COST_BPS))
+    max_bars = int(os.getenv("ATLAS5_RESEARCH_MAX_BARS") or "5000")
     output = {}
     for pair in pairs:
-        bars = _fetch_bars(db, pair)
+        bars = _fetch_bars(db, pair, max_bars)
         result = predict(bars, cost_bps)
         if result.get("ready"):
             result["walk_forward"] = walk_forward_backtest(bars, cost_bps)
