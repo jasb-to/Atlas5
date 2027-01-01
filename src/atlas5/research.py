@@ -17,8 +17,8 @@ from typing import Any
 
 from atlas5.market_data import DataError, SupabaseRest
 
-MODEL_ID = "atlas5_empirical_analogue"
-MODEL_REVISION = "0.2.0"
+MODEL_ID = "atlas5_regime_aware_ensemble"
+MODEL_REVISION = "0.3.0"
 TIMEFRAME_MINUTES = 240
 HORIZON_BARS = 6
 FEATURE_LOOKBACK = 48
@@ -247,8 +247,9 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
     decision_time = latest + timedelta(minutes=TIMEFRAME_MINUTES)
     probs = (result["probability_long"], result["probability_short"], result["probability_wait"])
     action = result["action"]
-    thesis = (f"Empirical analogue model: {action}; estimated 24h net-of-cost direction "
-              f"from {result['neighbours']} nearest historical states.")
+    thesis = (f"Regime-aware ensemble: {action}; 24h net-of-cost directional estimate "
+              f"with {result.get('expert_agreement', 0)}/3 expert agreement; "
+              f"regime {result.get('regime', {})}.")
     plan = result.get("trade_plan") or {}
     evidence = {
         "model": MODEL_ID, "revision": MODEL_REVISION,
@@ -262,6 +263,11 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "trade_backtest": result.get("trade_backtest"),
         "trade_quality_gate": result.get("trade_quality_gate"),
         "trade_plan_rejection": result.get("trade_plan_rejection"),
+        "model_type": result.get("model_type"),
+        "regime": result.get("regime"),
+        "expert_votes": result.get("expert_votes"),
+        "expert_expected_returns": result.get("expert_expected_returns"),
+        "expert_agreement": result.get("expert_agreement"),
     }
     row = {
         "symbol": pair.split("/")[0], "timeframe": "4h",
@@ -278,7 +284,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "proposed_stop": plan.get("stop") if plan.get("ready") and action in {"LONG", "SHORT"} else None,
         "proposed_target": plan.get("target1") if plan.get("ready") and action in {"LONG", "SHORT"} else None,
         "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
-        "prompt_version": "empirical_trade_plan_v1", "bars_available": result["bars_available"],
+        "prompt_version": "regime_aware_ensemble_v1", "bars_available": result["bars_available"],
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     body = json.dumps(row).encode()
