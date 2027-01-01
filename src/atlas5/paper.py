@@ -51,8 +51,13 @@ def _event(db:Store, position:dict, kind:str, bar_time:str, reason:str,
     rows=db.insert("atlas5_paper_events",{"position_id":position["id"],"event_key":key,
       "event_type":kind,"event_time":bar_time,"price":price,"quantity_fraction":fraction,
       "net_return":net,"reason":reason,"payload":payload or {}})
-    if rows and _telegram(f"Atlas5 PAPER {kind} | {position['symbol']} {position['side']}\n{reason}\nPrice: {price if price is not None else '—'}"):
-        db.patch("atlas5_paper_events",{"event_key":f"eq.{key}"},{"alert_sent_at":datetime.now(timezone.utc).isoformat()})
+    # Retry Telegram if the idempotent event exists but its prior alert failed.
+    event = rows[0] if rows else next(iter(db.rows("atlas5_paper_events",{
+      "event_key":f"eq.{key}","select":"id,alert_sent_at","limit":"1"})),None)
+    if event and not event.get("alert_sent_at"):
+        message=f"Atlas5 PAPER {kind} | {position['symbol']} {position['side']}\\n{reason}\\nPrice: {price if price is not None else '—'}"
+        if _telegram(message):
+            db.patch("atlas5_paper_events",{"event_key":f"eq.{key}"},{"alert_sent_at":datetime.now(timezone.utc).isoformat()})
 
 def _bars(db:Store,symbol:str)->list[Bar]:
     pair=("XBT" if symbol=="BTC" else symbol)+"/USD"
@@ -104,11 +109,12 @@ def run_paper()->dict[str,Any]:
             else:
                 if action=="TAKE_PARTIAL":
                     frac=float(managed.get("fraction",0.5)); direction=1 if pos["side"]=="LONG" else -1
-                    gross=(latest.close/float(pos["entry_price"])-1)*direction
+                    partial_price=float(pos["target1"])
+                    gross=(partial_price/float(pos["entry_price"])-1)*direction
                     net=gross-float(pos["plan"].get("round_trip_cost_bps",60))/10000
                     updates.update({"partial_taken":True,"remaining_fraction":max(0,float(pos["remaining_fraction"])-frac),
                       "status":"PARTIAL","realised_net_return":float(pos["realised_net_return"])+net*frac})
-                    _event(db,pos,"PARTIAL_PROFIT",bar_time,managed["reason"],latest.close,frac,net,managed)
+                    _event(db,pos,"PARTIAL_PROFIT",bar_time,managed["reason"],partial_price,frac,net,managed)
                     summary["events"]+=1
                 if managed.get("stop") is not None and float(managed["stop"])!=float(pos["current_stop"]):
                     updates["current_stop"]=managed["stop"]
