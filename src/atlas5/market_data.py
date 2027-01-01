@@ -6,6 +6,7 @@ are used anywhere in this module.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 import urllib.error
@@ -54,7 +55,7 @@ def _utc_timestamp(seconds: int | float) -> str:
 def validate_candle(candle: Candle) -> None:
     values = (candle.open, candle.high, candle.low, candle.close,
               candle.vwap, candle.volume)
-    if not all(__import__("math").isfinite(value) for value in values):
+    if not all(math.isfinite(value) for value in values):
         raise DataError("Candle contains a non-finite numeric value")
     if min(candle.open, candle.high, candle.low, candle.close, candle.vwap) <= 0:
         raise DataError("Candle prices must be positive")
@@ -110,7 +111,8 @@ def fetch_kraken_ohlc(pair: str, interval_minutes: int,
                       timeout: int = 20) -> list[Candle]:
     if interval_minutes not in KRAKEN_INTERVALS:
         raise DataError(f"Unsupported Kraken interval: {interval_minutes}")
-    query = urllib.parse.urlencode({"pair": pair, "interval": interval_minutes})
+    api_pair = pair.replace("/", "")
+    query = urllib.parse.urlencode({"pair": api_pair, "interval": interval_minutes})
     request = urllib.request.Request(
         f"{KRAKEN_OHLC_URL}?{query}",
         headers={"User-Agent": "Atlas5/0.1 market-data-research"},
