@@ -2,7 +2,7 @@ name: Atlas5 quantitative analysis
 
 on:
   schedule:
-    - cron: "37 * * * *"
+    - cron: "37 0,4,8,12,16,20 * * *"
   workflow_dispatch:
   push:
     branches: [main]
