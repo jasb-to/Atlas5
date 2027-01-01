@@ -177,10 +177,12 @@ class SupabaseRest:
 def run_ingestion() -> dict[str, int]:
     url = os.environ.get("SUPABASE_URL", "")
     key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    pairs = [x.strip() for x in os.getenv("ATLAS5_PAIRS", "XBT/USD,ETH/USD").split(",") if x.strip()]
-    intervals = [int(x.strip()) for x in os.getenv("ATLAS5_INTERVALS", "60,240,1440").split(",") if x.strip()]
-    candle_days = int(os.getenv("ATLAS5_RETENTION_DAYS", "730"))
-    run_days = int(os.getenv("ATLAS5_RUN_RETENTION_DAYS", "90"))
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD"
+    pairs = [x.strip() for x in pairs_raw.split(",") if x.strip()]
+    intervals_raw = os.getenv("ATLAS5_INTERVALS") or "60,240,1440"
+    intervals = [int(x.strip()) for x in intervals_raw.split(",") if x.strip()]
+    candle_days = int(os.getenv("ATLAS5_RETENTION_DAYS") or "730")
+    run_days = int(os.getenv("ATLAS5_RUN_RETENTION_DAYS") or "90")
     if candle_days < 30 or run_days < 7:
         raise DataError("Retention must be at least 30 candle days and 7 run days")
 
