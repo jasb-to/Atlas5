@@ -92,3 +92,11 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
         ("ETH/USD", 60), ("ETH/USD", 240), ("ETH/USD", 1440),
     ]
     assert ("cleanup", 730, 90) in calls
+
+
+
+def test_postgrest_timestamp_filter_encodes_utc_plus_sign():
+    from urllib.parse import quote
+
+    timestamp = "2025-01-01T00:00:00+00:00"
+    assert quote(timestamp, safe=":-.TZ") == "2025-01-01T00:00:00%2B00:00"
