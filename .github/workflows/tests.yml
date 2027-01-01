@@ -23,3 +23,5 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Run unit tests
         run: pytest
+      - name: Verify CLI imports and commands
+        run: python -m atlas5.cli --help
