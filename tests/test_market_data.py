@@ -113,4 +113,4 @@ def test_parser_skips_zero_trade_rows_instead_of_fabricating_prices():
     data["result"]["XXBTZUSD"][0][1:8] = ["0", "0", "0", "0", "0", "0", 0]
     candles = parse_kraken_ohlc(data, "XBT/USD", 60)
     assert len(candles) == 1
-    assert candles[0].open_time.endswith("00:00:00+00:00") is False
+    assert candles[0].close == 112
