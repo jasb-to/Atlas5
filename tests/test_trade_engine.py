@@ -53,3 +53,20 @@ def test_trailing_stop_uses_prior_candles_not_current_candle_extreme():
     result=manage_open_trade(history,"LONG",100,90,110,115)
     assert result["action"] == "TAKE_PARTIAL"
     assert result["peak_price"] == 120
+
+def test_managed_trade_books_partial_profit_and_second_target_after_costs():
+    from atlas5.trade_engine import simulate_managed_trade
+    start=datetime(2026,1,1,tzinfo=timezone.utc)
+    history=[Bar(start+timedelta(hours=4*i),100,100.5,99.5,100,1000) for i in range(30)]
+    future=[
+        Bar(start+timedelta(hours=4*30),100,101.5,99.5,101.2,1000),
+        Bar(start+timedelta(hours=4*31),101.2,102.5,100.5,102.2,1000),
+    ]
+    plan={"ready":True,"side":"LONG","entry":100,"stop":98,
+          "target1":101,"target2":102,"risk_pct":0.02,
+          "target1_gross_pct":0.01,"atr":1.0}
+    result=simulate_managed_trade(history,future,plan,cost_bps=60)
+    assert result["filled"] is True
+    assert result["partial_taken"] is True
+    assert result["exit_reason"] == "empirical_second_target_reached"
+    assert abs(result["net_return"]-0.009) < 1e-9
