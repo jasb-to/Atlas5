@@ -87,13 +87,13 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
     result = market_data.run_ingestion()
 
     assert result == {"candles_upserted": 0, "errors": 0}
-    assert [item for item in calls if len(item) == 2 and item[0] in ("XBT/USD", "ETH/USD", "SOL/USD", "SUI/USD", "VIRTUAL/USD", "ZEC/USD", "DOGE/USD", "LINK/USD")] == [
+    assert [item for item in calls if len(item) == 2 and item[0] in ("XBT/USD", "ETH/USD", "SOL/USD", "SUI/USD", "HYPE/USD", "NEAR/USD", "DOGE/USD", "LINK/USD")] == [
         ("XBT/USD", 60), ("XBT/USD", 240), ("XBT/USD", 1440),
         ("ETH/USD", 60), ("ETH/USD", 240), ("ETH/USD", 1440),
         ("SOL/USD", 60), ("SOL/USD", 240), ("SOL/USD", 1440),
         ("SUI/USD", 60), ("SUI/USD", 240), ("SUI/USD", 1440),
-        ("VIRTUAL/USD", 60), ("VIRTUAL/USD", 240), ("VIRTUAL/USD", 1440),
-        ("ZEC/USD", 60), ("ZEC/USD", 240), ("ZEC/USD", 1440),
+        ("HYPE/USD", 60), ("HYPE/USD", 240), ("HYPE/USD", 1440),
+        ("NEAR/USD", 60), ("NEAR/USD", 240), ("NEAR/USD", 1440),
         ("DOGE/USD", 60), ("DOGE/USD", 240), ("DOGE/USD", 1440),
         ("LINK/USD", 60), ("LINK/USD", 240), ("LINK/USD", 1440),
     ]
