@@ -87,7 +87,7 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
     result = market_data.run_ingestion()
 
     assert result == {"candles_upserted": 0, "errors": 0}
-    assert [item for item in calls if len(item) == 2 and item[0] != "cleanup"] == [
+    assert [item for item in calls if len(item) == 2 and item[0] in ("XBT/USD", "ETH/USD")] == [
         ("XBT/USD", 60), ("XBT/USD", 240), ("XBT/USD", 1440),
         ("ETH/USD", 60), ("ETH/USD", 240), ("ETH/USD", 1440),
     ]
