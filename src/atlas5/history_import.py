@@ -23,7 +23,7 @@ PAIR_ALIASES = {
     "DOGE/USD": ("DOGEUSD", "XDGUSD", "XDGZUSD"),
     "LINK/USD": ("LINKUSD", "LINKZUSD"),
 }
-ARCHIVE_INTERVALS = (240, 1440)
+ARCHIVE_INTERVALS = (60, 240, 1440)
 
 
 def find_archive_member(names: list[str], pair: str, interval: int) -> str:
@@ -44,7 +44,7 @@ def find_archive_member(names: list[str], pair: str, interval: int) -> str:
 def import_archive(archive_path: str, db: SupabaseRest,
                    pairs: tuple[str, ...] = tuple(PAIR_ALIASES),
                    intervals: tuple[int, ...] = ARCHIVE_INTERVALS) -> dict[str, int]:
-    """Stream selected 4h and daily CSVs from ZIP; never extract the whole archive."""
+    """Stream selected hourly, 4h and daily CSVs; never extract the whole archive."""
     totals: dict[str, int] = {}
     started = datetime.now(timezone.utc)
     try:
