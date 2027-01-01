@@ -51,22 +51,79 @@ def _dt(value: str) -> datetime:
 
 
 def _features(bars: list[Bar], end: int) -> tuple[float, ...] | None:
-    """Features at end index use bars[end] and earlier only."""
+    """Causal market-state vector: all inputs are closed candles at or before end."""
     if end < FEATURE_LOOKBACK - 1:
         return None
-    closes = [b.close for b in bars[:end + 1]]
-    volumes = [b.volume for b in bars[:end + 1]]
+    window = bars[:end + 1]
+    closes = [b.close for b in window]
+    highs = [b.high for b in window[-48:]]
+    lows = [b.low for b in window[-48:]]
+    volumes = [b.volume for b in window]
     c = closes[-1]
-    r1 = c / closes[-2] - 1 if closes[-2] else 0.0
-    r6 = c / closes[-7] - 1 if closes[-7] else 0.0
-    r24 = c / closes[-25] - 1 if closes[-25] else 0.0
-    returns = [closes[i] / closes[i - 1] - 1 for i in range(max(1, end - 23), end + 1)]
-    vol = statistics.pstdev(returns) if len(returns) > 1 else 0.0
-    sma24 = statistics.fmean(closes[-24:])
+    def ret(period: int) -> float:
+        return c / closes[-period - 1] - 1 if len(closes) > period and closes[-period - 1] else 0.0
+    returns = [closes[i] / closes[i - 1] - 1 for i in range(max(1, len(closes) - 24), len(closes))]
+    short_returns = returns[-6:]
+    vol6 = statistics.pstdev(short_returns) if len(short_returns) > 1 else 0.0
+    vol24 = statistics.pstdev(returns) if len(returns) > 1 else 0.0
+    ema8 = _ema(closes[-min(len(closes), 64):], 8)
+    ema21 = _ema(closes[-min(len(closes), 100):], 21)
     sma48 = statistics.fmean(closes[-48:])
+    gains = [max(0.0, closes[i] - closes[i - 1]) for i in range(len(closes) - 14, len(closes))]
+    losses = [max(0.0, closes[i - 1] - closes[i]) for i in range(len(closes) - 14, len(closes))]
+    avg_gain = statistics.fmean(gains) if gains else 0.0
+    avg_loss = statistics.fmean(losses) if losses else 0.0
+    rsi = 0.5 if avg_gain + avg_loss == 0 else avg_gain / (avg_gain + avg_loss)
     volume_base = statistics.fmean(volumes[-24:])
     volume_ratio = volumes[-1] / volume_base if volume_base > 0 else 1.0
-    return (r1, r6, r24, vol, c / sma24 - 1, sma24 / sma48 - 1, math.log(max(volume_ratio, 1e-9)))
+    span = max(highs) - min(lows)
+    range_position = (c - min(lows)) / span if span > 0 else 0.5
+    return (
+        ret(1), ret(3), ret(6), ret(12), ret(24),
+        vol6, vol24, vol6 / max(vol24, 1e-9),
+        c / ema8 - 1, ema8 / ema21 - 1, c / sma48 - 1,
+        rsi, range_position, math.log(max(volume_ratio, 1e-9)),
+    )
+
+
+def _ema(values: list[float], period: int) -> float:
+    if not values:
+        return 0.0
+    alpha = 2 / (period + 1)
+    result = values[0]
+    for value in values[1:]:
+        result = alpha * value + (1 - alpha) * result
+    return result
+
+
+def _expert_prediction(current: tuple[float, ...], training: list[Sample],
+                       indices: tuple[int, ...], cost_bps: float) -> dict[str, Any]:
+    dimensions = [[sample.features[index] for sample in training] for index in indices]
+    scales = [max(statistics.pstdev(values), 1e-6) for values in dimensions]
+    ranked = sorted(
+        ((_distance(tuple(current[i] for i in indices),
+                    tuple(sample.features[i] for i in indices), tuple(scales)), sample)
+         for sample in training),
+        key=lambda item: (item[0], item[1].time),
+    )[:min(MAX_NEIGHBOURS, len(training))]
+    weighted = {"up": 0.0, "down": 0.0, "flat": 0.0}
+    outcomes = []
+    for distance, sample in ranked:
+        weight = 1.0 / max(distance, 0.05)
+        weighted[sample.label] += weight
+        outcomes.append((sample.outcome, weight))
+    total = sum(weighted.values())
+    probabilities = {key: value / total for key, value in weighted.items()}
+    expected = sum(value * weight for value, weight in outcomes) / sum(w for _, w in outcomes)
+    cost = cost_bps / 10_000
+    action = "WAIT"
+    if expected > cost and probabilities["up"] > probabilities["down"] and probabilities["up"] >= 0.48:
+        action = "LONG"
+    elif expected < -cost and probabilities["down"] > probabilities["up"] and probabilities["down"] >= 0.48:
+        action = "SHORT"
+    return {"action": action, "probability_long": probabilities["up"],
+            "probability_short": probabilities["down"], "probability_wait": probabilities["flat"],
+            "expected_return": expected, "neighbours": len(ranked)}
 
 
 def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> list[Sample]:
@@ -93,53 +150,63 @@ def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, .
 
 
 def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
-    """Walk-forward prediction: training labels must have matured before latest bar."""
+    """Regime-aware three-expert ensemble using only fully matured historical labels."""
     if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
         return {"ready": False, "reason": "insufficient_history", "bars_available": len(bars)}
-    current_index = len(bars) - 1
-    current = _features(bars, current_index)
+    current = _features(bars, len(bars) - 1)
     if current is None:
         return {"ready": False, "reason": "insufficient_features", "bars_available": len(bars)}
     samples = build_samples(bars, cost_bps)
     maturity = timedelta(minutes=TIMEFRAME_MINUTES * HORIZON_BARS)
-    training = [s for s in samples if s.time + maturity <= bars[-1].time]
+    training = [sample for sample in samples if sample.time + maturity <= bars[-1].time]
     if len(training) < MIN_TRAINING_SAMPLES:
-        return {"ready": False, "reason": "insufficient_matured_labels", "bars_available": len(bars),
-                "training_samples": len(training)}
-    dimensions = list(zip(*(s.features for s in training)))
-    scales = tuple(max(statistics.pstdev(d), 1e-6) for d in dimensions)
-    ranked = sorted(
-        ((_distance(current, s.features, scales), s) for s in training),
-        key=lambda item: (item[0], item[1].time),
-    )[:min(MAX_NEIGHBOURS, len(training))]
-    # Inverse-distance weights avoid giving near-duplicates disproportionate weight.
-    weighted: dict[str, float] = {"up": 0.0, "down": 0.0, "flat": 0.0}
-    returns: list[tuple[float, float]] = []
-    for distance, sample in ranked:
-        weight = 1.0 / max(distance, 0.05)
-        weighted[sample.label] += weight
-        returns.append((sample.outcome, weight))
-    total = sum(weighted.values())
-    probs = {key: value / total for key, value in weighted.items()}
-    expected = sum(value * weight for value, weight in returns) / sum(w for _, w in returns)
-    gross_up = [s.outcome for _, s in ranked if s.label == "up"]
-    gross_down = [s.outcome for _, s in ranked if s.label == "down"]
+        return {"ready": False, "reason": "insufficient_matured_labels",
+                "bars_available": len(bars), "training_samples": len(training)}
+
+    # Distinct feature views prevent one indicator family dominating every vote.
+    expert_indices = {
+        "trend": (2, 3, 4, 8, 9, 10),
+        "momentum": (0, 1, 2, 3, 5, 7),
+        "mean_reversion": (0, 4, 10, 11, 12, 13),
+    }
+    experts = {name: _expert_prediction(current, training, indices, cost_bps)
+               for name, indices in expert_indices.items()}
+    names = tuple(experts)
+    probs = {
+        "up": statistics.fmean(experts[name]["probability_long"] for name in names),
+        "down": statistics.fmean(experts[name]["probability_short"] for name in names),
+        "flat": statistics.fmean(experts[name]["probability_wait"] for name in names),
+    }
+    expected = statistics.fmean(experts[name]["expected_return"] for name in names)
+    long_votes = sum(experts[name]["action"] == "LONG" for name in names)
+    short_votes = sum(experts[name]["action"] == "SHORT" for name in names)
     action = "WAIT"
-    if expected > cost_bps / 10_000 and probs["up"] > probs["down"] and probs["up"] >= 0.48:
+    if expected > cost_bps / 10_000 and probs["up"] > probs["down"] and probs["up"] >= 0.48 and long_votes >= 2:
         action = "LONG"
-    elif expected < -(cost_bps / 10_000) and probs["down"] > probs["up"] and probs["down"] >= 0.48:
+    elif expected < -(cost_bps / 10_000) and probs["down"] > probs["up"] and probs["down"] >= 0.48 and short_votes >= 2:
         action = "SHORT"
+
+    ema_spread = current[9]
+    volatility_regime = "EXPANDING" if current[7] > 1.25 else ("CONTRACTING" if current[7] < 0.80 else "NORMAL")
+    trend_regime = "BULLISH" if ema_spread > 0.002 else ("BEARISH" if ema_spread < -0.002 else "RANGE")
+    up_returns = [sample.outcome for sample in training if sample.label == "up"]
+    down_returns = [sample.outcome for sample in training if sample.label == "down"]
     return {
         "ready": True, "action": action,
         "probability_long": round(probs["up"], 6),
         "probability_short": round(probs["down"], 6),
         "probability_wait": round(probs["flat"], 6),
         "expected_return": round(expected, 8),
-        "neighbours": len(ranked), "training_samples": len(training),
-        "bars_available": len(bars), "cost_bps": cost_bps,
+        "neighbours": min(MAX_NEIGHBOURS, len(training)),
+        "training_samples": len(training), "bars_available": len(bars), "cost_bps": cost_bps,
         "latest_bar": bars[-1].time.isoformat(),
-        "median_up_return": statistics.median(gross_up) if gross_up else None,
-        "median_down_return": statistics.median(gross_down) if gross_down else None,
+        "median_up_return": statistics.median(up_returns) if up_returns else None,
+        "median_down_return": statistics.median(down_returns) if down_returns else None,
+        "model_type": "regime_aware_three_expert_ensemble",
+        "regime": {"trend": trend_regime, "volatility": volatility_regime},
+        "expert_votes": {name: value["action"] for name, value in experts.items()},
+        "expert_expected_returns": {name: round(value["expected_return"], 8) for name, value in experts.items()},
+        "expert_agreement": max(long_votes, short_votes),
     }
 
 
