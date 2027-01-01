@@ -42,3 +42,13 @@ def test_management_never_widens_stop():
     assert result["action"] in {"EXIT","TAKE_PARTIAL","MANAGE","WAIT"}
     if "stop" in result:
         assert result["stop"] >= history[-20].close*0.97
+
+def test_trailing_stop_uses_prior_candles_not_current_candle_extreme():
+    history=bars(30)
+    # The final candle rallies through TP1 and then has a deep wick. A trail
+    # created from this candle's high must not be retroactively tested on its low.
+    previous=history[-1]
+    history[-1]=Bar(previous.time,100,120,98,119,1000)
+    result=manage_open_trade(history,"LONG",100,90,110,115)
+    assert result["action"] == "TAKE_PARTIAL"
+    assert result["peak_price"] == 120
