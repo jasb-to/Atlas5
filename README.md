@@ -59,6 +59,7 @@ Optional repository variables:
 - ATLAS5_RETENTION_DAYS: market candle retention; default 36500 days (approximately 100 years), so imported history is retained.
 - ATLAS5_RUN_RETENTION_DAYS: ingestion log retention; default 90.
 - ATLAS5_ROUND_TRIP_COST_BPS: model cost assumption; default 60 basis points.
+- ATLAS5_RESEARCH_MAX_BARS: most recent four-hour candles loaded for analysis; default 5000.
 
 ## Research integrity and limitations
 - Features at time t use only candles available at t.
