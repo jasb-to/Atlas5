@@ -42,6 +42,7 @@ The first research model is a transparent empirical analogue model, not an LLM g
 - Trade plans include entry assumptions, stop, first and optional second target, target/stop-first probabilities, expected net return, expiry and invalidation conditions.
 - Adaptive position management reassesses closed candles, protects gains with a non-widening, market-structure-based trailing stop, takes a partial at the empirical first target, extends only when momentum remains supportive, and exits on a confirmed reversal. Trailing stops are calculated from prior candles to avoid same-candle lookahead.
 - A separate rolling-origin trade-path backtest compares the adaptive exit against a fixed first-target/stop baseline and a hold-to-horizon baseline, with identical entry assumptions and costs. Each test setup is built only from candles available before its simulated entry.
+- A promotion gate blocks LONG/SHORT recommendations unless the adaptive exit has at least 30 out-of-sample trades, positive average net return, profit factor of at least 1.10, maximum drawdown no greater than 35%, and it beats both fixed-target and hold baselines on average net return. Otherwise the system records WAIT and the reason.
 - Requires a minimum sample count; otherwise it records no decision rather than fabricating confidence.
 - Writes idempotent decisions to the existing atlas5_decisions table with model revision and evidence metadata.
 - Evaluates each decision after its 24-hour horizon has elapsed and records realized direction, net directional return, correctness and Brier score in the new atlas5_decision_outcomes ledger.
@@ -65,6 +66,9 @@ Optional repository variables:
 - ATLAS5_RUN_RETENTION_DAYS: ingestion log retention; default 90.
 - ATLAS5_ROUND_TRIP_COST_BPS: model cost assumption; default 60 basis points.
 - ATLAS5_RESEARCH_MAX_BARS: most recent four-hour candles loaded for analysis; default 5000.
+- ATLAS5_MIN_WALK_FORWARD_TRADES: minimum adaptive-exit OOS trades before promotion; default 30.
+- ATLAS5_MIN_PROFIT_FACTOR: minimum OOS profit factor; default 1.10.
+- ATLAS5_MAX_WALK_FORWARD_DRAWDOWN: maximum OOS drawdown allowed for promotion; default 0.35.
 
 ## Research integrity and limitations
 - Features at time t use only candles available at t.
