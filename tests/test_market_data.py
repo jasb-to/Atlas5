@@ -49,3 +49,46 @@ def test_parser_rejects_missing_result_series():
     with pytest.raises(DataError, match="exactly one"):
         parse_kraken_ohlc({"error": [], "result": {"last": 1}},
                           "XBT/USD", 60)
+
+
+
+def test_empty_github_variables_use_safe_defaults(monkeypatch):
+    import atlas5.market_data as market_data
+
+    calls = []
+
+    class FakeDB:
+        def __init__(self, url, key):
+            assert url == "https://example.supabase.co"
+            assert key == "test-service-key"
+
+        def upsert_candles(self, candles):
+            return len(candles)
+
+        def insert_run(self, row):
+            calls.append(("run", row["status"]))
+
+        def cleanup(self, candle_days, run_days):
+            calls.append(("cleanup", candle_days, run_days))
+
+    monkeypatch.setattr(market_data, "SupabaseRest", FakeDB)
+    monkeypatch.setattr(
+        market_data, "fetch_kraken_ohlc",
+        lambda pair, interval: calls.append((pair, interval)) or [],
+    )
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    for name in (
+        "ATLAS5_PAIRS", "ATLAS5_INTERVALS",
+        "ATLAS5_RETENTION_DAYS", "ATLAS5_RUN_RETENTION_DAYS",
+    ):
+        monkeypatch.setenv(name, "")
+
+    result = market_data.run_ingestion()
+
+    assert result == {"candles_upserted": 0, "errors": 0}
+    assert [item for item in calls if len(item) == 2 and item[0] != "cleanup"] == [
+        ("XBT/USD", 60), ("XBT/USD", 240), ("XBT/USD", 1440),
+        ("ETH/USD", 60), ("ETH/USD", 240), ("ETH/USD", 1440),
+    ]
+    assert ("cleanup", 730, 90) in calls
