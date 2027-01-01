@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/atlas5/**"
+      - "supabase/migrations/**"
+      - "pyproject.toml"
+      - ".github/workflows/market-data.yml"
 
 permissions:
   contents: read
