@@ -25,6 +25,7 @@ Kraken OHLC -> closed-candle validation -> Supabase -> empirical research model 
 - Only completed candles are stored; Kraken's newest in-progress candle is excluded.
 - Strict OHLC validation, deterministic deduplication and idempotent upserts.
 - Hourly GitHub Actions execution; no local scheduler.
+- A manually triggered full-history import reads only the selected Kraken pair/timeframe CSVs directly from the verified ZIP archive; it never extracts the entire archive.
 - Existing Atlas5 decision, trade and learning ledgers are preserved.
 
 ### Quantitative baseline
@@ -48,23 +49,24 @@ Two independent workflows run in GitHub Actions:
 - .github/workflows/market-data.yml: hourly Kraken ingestion at minute 17.
 - .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion; it evaluates the four-hour timeframe with a 24-hour outcome horizon.
 - .github/workflows/tests.yml: automated unit tests on pushes and pull requests.
+- .github/workflows/history-backfill.yml: manual one-time full-history import; downloads and checksum-verifies Kraken's five archive parts, then imports 4h and daily history for all eight markets.
 
 Both production workflows use repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Never commit or expose the service-role key.
 
 Optional repository variables:
 - ATLAS5_PAIRS: comma-separated Kraken pair names; defaults to the eight markets above.
 - ATLAS5_INTERVALS: Kraken minute intervals; default 60,240,1440.
-- ATLAS5_RETENTION_DAYS: market candle retention; default 36500 days (approximately 100 years).
+- ATLAS5_RETENTION_DAYS: market candle retention; default 36500 days (approximately 100 years), so imported history is retained.
 - ATLAS5_RUN_RETENTION_DAYS: ingestion log retention; default 90.
 - ATLAS5_ROUND_TRIP_COST_BPS: model cost assumption; default 60 basis points.
 
 ## Research integrity and limitations
 - Features at time t use only candles available at t.
 - Training labels are excluded until their entire 24-hour forward horizon has elapsed.
-- The model does not fill no-trade intervals with invented prices.
+- The model does not fill no-trade intervals with invented prices. Kraken archive candles omit no-trade intervals and have no VWAP field; archive rows store VWAP as NULL rather than substituting the close.
 - Fees, spread and slippage are represented by a configurable round-trip cost assumption; this is not venue-specific execution modelling.
 - Historical performance is not evidence of future returns. Walk-forward and untouched out-of-sample evaluation is required before any strategy is considered for paper trading.
-- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. Deeper OHLCVT archive import remains a separate historical-data milestone. The outcome ledger will only begin filling after each newly recorded decision has had its full 24-hour evaluation window.
+- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. The manual full-history workflow imports selected 4h and daily OHLCVT CSVs from market inception through 30 September 2026; hourly history remains limited to the REST window. The outcome ledger fills only after each decision has had its full 24-hour evaluation window.
 
 ## Development
 
@@ -75,6 +77,7 @@ pytest
 python -m atlas5.cli ingest
 python -m atlas5.cli analyse
 python -m atlas5.cli evaluate
+python -m atlas5.cli import-history --archive /path/to/Kraken_OHLCVT_Full.zip
 ```
 
 Local execution is for development and testing only. Scheduled production work runs in GitHub Actions.
