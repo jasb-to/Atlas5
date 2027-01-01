@@ -12,7 +12,7 @@ def test_long_outcome_includes_cost_and_directional_accuracy():
 def test_short_outcome_earns_when_market_falls():
     result = score_outcome("SHORT", 100, 98, 60, 0.1, 0.8, 0.1)
     assert result["actual_direction"] == "DOWN"
-    assert result["realized_net_return"] == 0.014
+    assert abs(result["realized_net_return"] - 0.014) < 1e-12
     assert result["was_directionally_correct"] is True
 
 
