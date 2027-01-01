@@ -70,3 +70,10 @@ def test_managed_trade_books_partial_profit_and_second_target_after_costs():
     assert result["partial_taken"] is True
     assert result["exit_reason"] == "empirical_second_target_reached"
     assert abs(result["net_return"]-0.009) < 1e-9
+
+def test_walk_forward_trade_backtest_returns_dynamic_and_comparator_metrics():
+    from atlas5.trade_engine import walk_forward_trade_backtest
+    result=walk_forward_trade_backtest(bars(260),cost_bps=60,stride_bars=24)
+    assert result["method"] == "rolling_origin_dynamic_ohlc_v1"
+    assert set(result["dynamic_exit"]) == set(result["fixed_target"]) == set(result["hold_to_horizon"])
+    assert result["stride_bars"] == 24
