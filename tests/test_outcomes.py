@@ -4,7 +4,7 @@ from atlas5.outcomes import score_outcome
 def test_long_outcome_includes_cost_and_directional_accuracy():
     result = score_outcome("LONG", 100, 102, 60, 0.7, 0.2, 0.1)
     assert result["actual_direction"] == "UP"
-    assert result["realized_net_return"] == 0.014
+    assert abs(result["realized_net_return"] - 0.014) < 1e-12
     assert result["was_directionally_correct"] is True
     assert result["brier_score"] >= 0
 
