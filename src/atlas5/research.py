@@ -194,6 +194,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "trade_plan": plan,
         "trade_backtest": result.get("trade_backtest"),
         "trade_quality_gate": result.get("trade_quality_gate"),
+        "trade_plan_rejection": result.get("trade_plan_rejection"),
     }
     row = {
         "symbol": pair.split("/")[0], "timeframe": "4h",
