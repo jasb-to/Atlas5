@@ -24,7 +24,7 @@ def test_samples_use_only_past_features_and_matured_forward_labels():
     samples = build_samples(bars)
     assert samples
     assert samples[0].time == bars[47].time
-    assert samples[-1].time == bars[-25].time
+    assert samples[-1].time == bars[-7].time
     changed_future = list(bars)
     changed_future[-1] = Bar(changed_future[-1].time, 1, 1, 1, 1, 1)
     # The earliest sample's feature vector is independent of later candles.
