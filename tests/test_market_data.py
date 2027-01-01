@@ -97,7 +97,7 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
         ("DOGE/USD", 60), ("DOGE/USD", 240), ("DOGE/USD", 1440),
         ("LINK/USD", 60), ("LINK/USD", 240), ("LINK/USD", 1440),
     ]
-    assert ("cleanup", 730, 90) in calls
+    assert ("cleanup", 36500, 90) in calls
 
 
 
