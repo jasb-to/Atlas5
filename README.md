@@ -31,7 +31,7 @@ Kraken OHLC -> closed-candle validation -> Supabase -> empirical research model 
 
 The first research model is a transparent empirical analogue model, not an LLM guessing prices:
 - Builds features from trailing returns, realised volatility, trend and relative volume.
-- Compares the latest closed hourly state with earlier historical states.
+- Compares the latest closed four-hour state with earlier historical states.
 - Uses only historical examples whose full 24-hour forward outcome had matured before the prediction cutoff.
 - Estimates LONG / SHORT / WAIT probabilities and expected 24-hour return from nearest historical analogues.
 - Applies an explicit configurable round-trip cost assumption (default 60 basis points).
@@ -44,7 +44,7 @@ This is a research baseline, not a proven profitable strategy. It does not place
 
 Two independent workflows run in GitHub Actions:
 - .github/workflows/market-data.yml: hourly Kraken ingestion at minute 17.
-- .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion.
+- .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion; it evaluates the four-hour timeframe with a 24-hour outcome horizon.
 - .github/workflows/tests.yml: automated unit tests on pushes and pull requests.
 
 Both production workflows use repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Never commit or expose the service-role key.
