@@ -70,7 +70,7 @@ def _features(bars: list[Bar], end: int) -> tuple[float, ...] | None:
 
 
 def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> list[Sample]:
-    """Create labelled examples only where the complete 24-bar future exists."""
+    """Create labelled examples only where the complete 24-hour forward horizon exists."""
     cost = cost_bps / 10_000
     samples: list[Sample] = []
     for i in range(FEATURE_LOOKBACK - 1, len(bars) - HORIZON_BARS):
@@ -187,8 +187,8 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "probability_wait": probs[2], "thesis": thesis,
         "evidence_for": evidence,
         "counterarguments": ["Historical analogues are not guarantees; market regimes can change.",
-                             "The current sample is limited to available Kraken hourly history."],
-        "invalidation": "Re-evaluate on the next fully closed hourly candle.",
+                             "The current sample is limited to available Kraken four-hour history."],
+        "invalidation": "Re-evaluate on the next fully closed four-hour candle.",
         "what_changes_my_mind": "A new closed candle changes the nearest-neighbour distribution or expected net return.",
         "proposed_entry": None, "proposed_stop": None, "proposed_target": None,
         "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
