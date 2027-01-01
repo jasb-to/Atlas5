@@ -41,11 +41,12 @@ The first research model is a transparent empirical analogue model, not an LLM g
 - Stop/target calibration uses actual high/low paths, not fixed 2R/5R multipliers. If a candle touches both stop and target, the backtest assumes the stop happened first.
 - Trade plans include entry assumptions, stop, first and optional second target, target/stop-first probabilities, expected net return, expiry and invalidation conditions.
 - Adaptive position management reassesses closed candles, protects gains with a non-widening volatility trail, takes a partial at the empirical first target, extends only when momentum remains supportive, and exits on a confirmed reversal. Trailing stops are calculated from prior candles to avoid same-candle lookahead.
+- A separate rolling-origin trade-path backtest compares the adaptive exit against a fixed first-target/stop baseline and a hold-to-horizon baseline, with identical entry assumptions and costs. Each test setup is built only from candles available before its simulated entry.
 - Requires a minimum sample count; otherwise it records no decision rather than fabricating confidence.
 - Writes idempotent decisions to the existing atlas5_decisions table with model revision and evidence metadata.
 - Evaluates each decision after its 24-hour horizon has elapsed and records realized direction, net directional return, correctness and Brier score in the new atlas5_decision_outcomes ledger.
 
-This is a research and paper-trading foundation, not a proven profitable strategy. It does not place orders. The current adaptive manager is a deterministic, testable baseline rather than a trained exit policy; its performance must be measured walk-forward against fixed-target and hold-to-horizon baselines before any strategy is trusted.
+This is a research and paper-trading foundation, not a proven profitable strategy. It does not place orders. The current adaptive manager is a deterministic, testable baseline rather than a trained exit policy. The rolling-origin comparison is an evaluation instrument, not proof of edge; the sample count, regime coverage and results must be inspected before any strategy is trusted.
 
 ## GitHub Actions
 
