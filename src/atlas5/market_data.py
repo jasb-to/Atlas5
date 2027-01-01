@@ -34,7 +34,7 @@ class Candle:
     high: float
     low: float
     close: float
-    vwap: float
+    vwap: float | None
     volume: float
     trade_count: int
 
@@ -53,12 +53,15 @@ def _utc_timestamp(seconds: int | float) -> str:
 
 
 def validate_candle(candle: Candle) -> None:
-    values = (candle.open, candle.high, candle.low, candle.close,
-              candle.vwap, candle.volume)
+    values = (candle.open, candle.high, candle.low, candle.close, candle.volume)
     if not all(math.isfinite(value) for value in values):
         raise DataError("Candle contains a non-finite numeric value")
-    if min(candle.open, candle.high, candle.low, candle.close, candle.vwap) <= 0:
+    if candle.vwap is not None and not math.isfinite(candle.vwap):
+        raise DataError("Candle VWAP is non-finite")
+    if min(candle.open, candle.high, candle.low, candle.close) <= 0:
         raise DataError("Candle prices must be positive")
+    if candle.vwap is not None and candle.vwap <= 0:
+        raise DataError("Candle VWAP must be positive")
     if candle.volume < 0 or candle.trade_count < 0:
         raise DataError("Volume and trade count cannot be negative")
     if candle.high < max(candle.open, candle.close, candle.low):
@@ -165,6 +168,16 @@ class SupabaseRest:
             )
         return len(rows)
 
+    def upsert_archive_candles(self, candles: Iterable[Candle]) -> int:
+        rows = [c.as_row() for c in candles]
+        for start in range(0, len(rows), 500):
+            self.request(
+                "market_candles", "POST", rows[start:start + 500],
+                query="on_conflict=venue,pair,interval_minutes,open_time",
+                prefer="resolution=ignore-duplicates,return=minimal",
+            )
+        return len(rows)
+
     def insert_run(self, row: dict[str, Any]) -> None:
         self.request("ingestion_runs", "POST", row)
 
@@ -185,7 +198,7 @@ def run_ingestion() -> dict[str, int]:
     pairs = [x.strip() for x in pairs_raw.split(",") if x.strip()]
     intervals_raw = os.getenv("ATLAS5_INTERVALS") or "60,240,1440"
     intervals = [int(x.strip()) for x in intervals_raw.split(",") if x.strip()]
-    candle_days = int(os.getenv("ATLAS5_RETENTION_DAYS") or "730")
+    candle_days = int(os.getenv("ATLAS5_RETENTION_DAYS") or "36500")
     run_days = int(os.getenv("ATLAS5_RUN_RETENTION_DAYS") or "90")
     if candle_days < 30 or run_days < 7:
         raise DataError("Retention must be at least 30 candle days and 7 run days")
