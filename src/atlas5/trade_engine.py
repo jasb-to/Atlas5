@@ -206,6 +206,12 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
     if stopped:
         return {"action": "EXIT", "reason": "protective_or_trailing_stop_touched",
                 "stop": round(trailing, 10), "peak_price": round(peak, 10)}
+    target2_hit = (target2 is not None and
+                   (last.high >= target2 if side == "LONG" else last.low <= target2))
+    if partial_taken and target2_hit:
+        return {"action": "EXIT", "reason": "empirical_second_target_reached",
+                "exit_price": target2, "stop": round(trailing, 10),
+                "peak_price": round(peak, 10)}
     if reversal:
         return {"action": "EXIT", "reason": "closed_candle_reversal_confirmed",
                 "stop": round(trailing, 10), "peak_price": round(peak, 10)}
@@ -227,3 +233,127 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
     return {"action": "MANAGE", "reason": "trend_not_invalidated",
             "stop": round(updated_trail, 10), "peak_price": round(updated_peak, 10),
             "active_target": target2 if partial_taken and target2 is not None else target1}
+
+
+def _return_stats(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"trades": 0, "win_rate": None, "average_net_return": None,
+                "compounded_net_return": 0.0, "max_drawdown": 0.0,
+                "profit_factor": None}
+    equity = peak = 1.0
+    drawdown = 0.0
+    for value in values:
+        equity *= 1 + value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, (peak-equity)/peak)
+    gains = sum(v for v in values if v > 0)
+    losses = abs(sum(v for v in values if v < 0))
+    return {"trades": len(values),
+            "win_rate": round(sum(v > 0 for v in values)/len(values), 4),
+            "average_net_return": round(statistics.fmean(values), 6),
+            "compounded_net_return": round(equity-1, 6),
+            "max_drawdown": round(drawdown, 6),
+            "profit_factor": round(gains/losses, 4) if losses else (None if not gains else "infinite")}
+
+
+def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
+                           plan: dict[str, Any], cost_bps: float = 60.0) -> dict[str, Any]:
+    """Simulate a next-candle entry and adaptive exits using only closed OHLC bars."""
+    if not future or not plan.get("ready"):
+        return {"filled": False, "reason": "missing_future_or_plan"}
+    side = plan["side"]
+    reference = float(plan["entry"])
+    fill = float(future[0].open)
+    atr = float(plan["atr"])
+    adverse_gap = (fill-reference) if side == "LONG" else (reference-fill)
+    if adverse_gap > 0.25 * atr:
+        return {"filled": False, "reason": "entry_gap_exceeded"}
+    risk_pct = float(plan["risk_pct"])
+    target_pct = float(plan["target1_gross_pct"])
+    stop = fill*(1-risk_pct) if side == "LONG" else fill*(1+risk_pct)
+    target1 = fill*(1+target_pct) if side == "LONG" else fill*(1-target_pct)
+    target2 = None
+    if plan.get("target2") is not None:
+        target2_pct = abs(float(plan["target2"])/reference-1)
+        target2 = fill*(1+target2_pct) if side == "LONG" else fill*(1-target2_pct)
+    partial_taken = False
+    partial_fraction = 0.5
+    partial_return = 0.0
+    peak = fill
+    exit_price = float(future[-1].close)
+    exit_reason = "horizon_expiry"
+    held = 0
+    for offset, bar in enumerate(future):
+        prefix = list(history) + list(future[:offset+1])
+        managed = manage_open_trade(prefix, side, fill, stop, target1, target2,
+                                    peak_price=peak, partial_taken=partial_taken)
+        held = offset + 1
+        if managed["action"] == "EXIT":
+            exit_reason = managed["reason"]
+            exit_price = float(managed.get("exit_price") or
+                               (managed["stop"] if managed["reason"] == "protective_or_trailing_stop_touched"
+                                else bar.close))
+            break
+        stop = float(managed.get("stop", stop))
+        peak = float(managed.get("peak_price", peak))
+        if managed["action"] == "TAKE_PARTIAL":
+            partial_taken = True
+            partial_return = (target1/fill-1) if side == "LONG" else (fill/target1-1)
+            exit_reason = "partial_then_dynamic_management"
+        if offset == len(future)-1:
+            exit_price = float(bar.close)
+    remaining_return = (exit_price/fill-1) if side == "LONG" else (fill/exit_price-1)
+    gross = (partial_fraction*partial_return + (1-partial_fraction)*remaining_return
+             if partial_taken else remaining_return)
+    net = gross - cost_bps/10000
+    # Comparators use identical entry, horizon, and cost assumptions.
+    fixed_exit = None
+    fixed_reason = "horizon_expiry"
+    for bar in future:
+        stop_hit = bar.low <= stop if side == "LONG" else bar.high >= stop
+        target_hit = bar.high >= target1 if side == "LONG" else bar.low <= target1
+        if stop_hit:
+            fixed_exit, fixed_reason = stop, "stop"
+            break
+        if target_hit:
+            fixed_exit, fixed_reason = target1, "target1"
+            break
+    if fixed_exit is None:
+        fixed_exit = float(future[-1].close)
+    fixed_gross = (fixed_exit/fill-1) if side == "LONG" else (fill/fixed_exit-1)
+    hold_gross = (future[-1].close/fill-1) if side == "LONG" else (fill/future[-1].close-1)
+    return {"filled": True, "side": side, "entry": fill, "exit": exit_price,
+            "gross_return": gross, "net_return": net,
+            "fixed_target_net_return": fixed_gross-cost_bps/10000,
+            "hold_net_return": hold_gross-cost_bps/10000,
+            "exit_reason": exit_reason, "fixed_exit_reason": fixed_reason,
+            "bars_held": held, "partial_taken": partial_taken}
+
+
+def walk_forward_trade_backtest(bars: Sequence[Any], cost_bps: float = 60.0,
+                                stride_bars: int = 48) -> dict[str, Any]:
+    """Untouched rolling-origin trade test; each plan sees history only up to its signal bar."""
+    from atlas5.research import predict
+    start = 47 + 6 + 40
+    dynamic, fixed, hold = [], [], []
+    reasons: dict[str, int] = {}
+    for index in range(start, len(bars)-6, max(1, stride_bars)):
+        history = bars[:index+1]
+        forecast = predict(history, cost_bps)
+        if not forecast.get("ready") or forecast["action"] not in {"LONG", "SHORT"}:
+            continue
+        plan = build_trade_plan(history, forecast["action"], cost_bps)
+        if not plan.get("ready"):
+            continue
+        result = simulate_managed_trade(history, bars[index+1:index+7], plan, cost_bps)
+        if not result.get("filled"):
+            reasons[result.get("reason", "not_filled")] = reasons.get(result.get("reason", "not_filled"), 0)+1
+            continue
+        dynamic.append(result["net_return"])
+        fixed.append(result["fixed_target_net_return"])
+        hold.append(result["hold_net_return"])
+    return {"method": "rolling_origin_dynamic_ohlc_v1", "stride_bars": stride_bars,
+            "dynamic_exit": _return_stats(dynamic),
+            "fixed_target": _return_stats(fixed),
+            "hold_to_horizon": _return_stats(hold),
+            "entry_rejections": reasons}
