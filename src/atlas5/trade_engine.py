@@ -185,16 +185,19 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
         return {"action": "WAIT", "reason": "insufficient_management_history"}
     last = bars[-1]
     closes = [bar.close for bar in bars]
-    atr = _atr(bars)
+    # Use only candles before the current one to calculate the stop tested
+    # against the current candle. This avoids same-candle high/low lookahead.
+    atr = _atr(bars[:-1])
+    prior = bars[-7:-1]
     if side == "LONG":
-        peak = max(peak_price or entry, max(bar.high for bar in bars[-6:]))
+        peak = max(peak_price or entry, max(bar.high for bar in prior))
         trailing = max(stop, peak - 1.6 * atr)
         ema_fast, ema_slow = _ema(closes[-12:], 5), _ema(closes[-20:], 12)
         reversal = closes[-1] < ema_fast and ema_fast < ema_slow and closes[-1] < closes[-3]
         stopped = last.low <= trailing
         target_hit = last.high >= target1
     else:
-        peak = min(peak_price or entry, min(bar.low for bar in bars[-6:]))
+        peak = min(peak_price or entry, min(bar.low for bar in prior))
         trailing = min(stop, peak + 1.6 * atr)
         ema_fast, ema_slow = _ema(closes[-12:], 5), _ema(closes[-20:], 12)
         reversal = closes[-1] > ema_fast and ema_fast > ema_slow and closes[-1] > closes[-3]
@@ -207,16 +210,20 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
         return {"action": "EXIT", "reason": "closed_candle_reversal_confirmed",
                 "stop": round(trailing, 10), "peak_price": round(peak, 10)}
     if target_hit and not partial_taken:
+        updated_peak = max(peak, last.high) if side == "LONG" else min(peak, last.low)
+        updated_trail = max(trailing, updated_peak - 1.6 * atr) if side == "LONG" else min(trailing, updated_peak + 1.6 * atr)
         return {"action": "TAKE_PARTIAL", "fraction": 0.5,
                 "reason": "empirical_first_target_reached",
-                "stop": round(trailing, 10), "peak_price": round(peak, 10),
+                "stop": round(updated_trail, 10), "peak_price": round(updated_peak, 10),
                 "next_target": target2}
+    updated_peak = max(peak, last.high) if side == "LONG" else min(peak, last.low)
+    updated_trail = max(trailing, updated_peak - 1.6 * atr) if side == "LONG" else min(trailing, updated_peak + 1.6 * atr)
     if target_hit and target2 is not None:
         beyond = last.close > target1 if side == "LONG" else last.close < target1
         if beyond:
             return {"action": "MANAGE", "reason": "momentum_holds_extend_to_second_target",
-                    "stop": round(trailing, 10), "peak_price": round(peak, 10),
+                    "stop": round(updated_trail, 10), "peak_price": round(updated_peak, 10),
                     "active_target": target2}
     return {"action": "MANAGE", "reason": "trend_not_invalidated",
-            "stop": round(trailing, 10), "peak_price": round(peak, 10),
+            "stop": round(updated_trail, 10), "peak_price": round(updated_peak, 10),
             "active_target": target2 if partial_taken and target2 is not None else target1}
