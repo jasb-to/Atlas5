@@ -271,6 +271,7 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
     risk_pct = float(plan["risk_pct"])
     target_pct = float(plan["target1_gross_pct"])
     stop = fill*(1-risk_pct) if side == "LONG" else fill*(1+risk_pct)
+    initial_stop = stop
     target1 = fill*(1+target_pct) if side == "LONG" else fill*(1-target_pct)
     target2 = None
     if plan.get("target2") is not None:
@@ -310,10 +311,10 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
     fixed_exit = None
     fixed_reason = "horizon_expiry"
     for bar in future:
-        stop_hit = bar.low <= stop if side == "LONG" else bar.high >= stop
+        stop_hit = bar.low <= initial_stop if side == "LONG" else bar.high >= initial_stop
         target_hit = bar.high >= target1 if side == "LONG" else bar.low <= target1
         if stop_hit:
-            fixed_exit, fixed_reason = stop, "stop"
+            fixed_exit, fixed_reason = initial_stop, "stop"
             break
         if target_hit:
             fixed_exit, fixed_reason = target1, "target1"
