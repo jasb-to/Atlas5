@@ -25,7 +25,7 @@ Kraken OHLC -> closed-candle validation -> Supabase -> empirical research model 
 - Only completed candles are stored; Kraken's newest in-progress candle is excluded.
 - Strict OHLC validation, deterministic deduplication and idempotent upserts.
 - Hourly GitHub Actions execution; no local scheduler.
-- A manually triggered full-history import reads only the selected Kraken pair/timeframe CSVs directly from the verified ZIP archive; it never extracts the entire archive.
+- A manually triggered full-history import reads only the selected Kraken hourly, 4h and daily pair CSVs directly from the verified ZIP archive; it never extracts the entire archive.
 - Existing Atlas5 decision, trade and learning ledgers are preserved.
 
 ### Quantitative baseline
@@ -49,7 +49,7 @@ Two independent workflows run in GitHub Actions:
 - .github/workflows/market-data.yml: hourly Kraken ingestion at minute 17.
 - .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion; it evaluates the four-hour timeframe with a 24-hour outcome horizon.
 - .github/workflows/tests.yml: automated unit tests on pushes and pull requests.
-- .github/workflows/history-backfill.yml: manual one-time full-history import; downloads and checksum-verifies Kraken's five archive parts, then imports 4h and daily history for all eight markets.
+- .github/workflows/history-backfill.yml: manual one-time full-history import; downloads and checksum-verifies Kraken's five archive parts, then imports hourly, 4h and daily history for all eight markets.
 
 Both production workflows use repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Never commit or expose the service-role key.
 
@@ -66,7 +66,7 @@ Optional repository variables:
 - The model does not fill no-trade intervals with invented prices. Kraken archive candles omit no-trade intervals and have no VWAP field; archive rows store VWAP as NULL rather than substituting the close.
 - Fees, spread and slippage are represented by a configurable round-trip cost assumption; this is not venue-specific execution modelling.
 - Historical performance is not evidence of future returns. Walk-forward and untouched out-of-sample evaluation is required before any strategy is considered for paper trading.
-- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. The manual full-history workflow imports selected 4h and daily OHLCVT CSVs from market inception through 30 September 2026; hourly history remains limited to the REST window. The outcome ledger fills only after each decision has had its full 24-hour evaluation window.
+- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. The manual full-history workflow imports selected hourly, 4h and daily OHLCVT CSVs from market inception through 30 September 2026; hourly history remains limited to the REST window. The outcome ledger fills only after each decision has had its full 24-hour evaluation window.
 
 ## Development
 
