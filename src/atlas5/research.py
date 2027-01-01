@@ -1,0 +1,224 @@
+"""Leakage-safe empirical analogue model for research-only decisions.
+
+The model compares a current market state with earlier states whose forward
+outcomes are fully observed. It does not use future candles in current features.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import statistics
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from atlas5.market_data import DataError, SupabaseRest
+
+MODEL_ID = "atlas5_empirical_analogue"
+MODEL_REVISION = "0.1.0"
+TIMEFRAME_MINUTES = 60
+HORIZON_BARS = 24
+FEATURE_LOOKBACK = 48
+MIN_TRAINING_SAMPLES = 40
+MAX_NEIGHBOURS = 35
+DEFAULT_COST_BPS = 60.0  # conservative round-trip fees + spread + slippage
+
+
+@dataclass(frozen=True)
+class Bar:
+    time: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True)
+class Sample:
+    time: datetime
+    features: tuple[float, ...]
+    outcome: float
+    label: str
+
+
+def _dt(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed.astimezone(timezone.utc)
+
+
+def _features(bars: list[Bar], end: int) -> tuple[float, ...] | None:
+    """Features at end index use bars[end] and earlier only."""
+    if end < FEATURE_LOOKBACK - 1:
+        return None
+    closes = [b.close for b in bars[:end + 1]]
+    volumes = [b.volume for b in bars[:end + 1]]
+    c = closes[-1]
+    r1 = c / closes[-2] - 1 if closes[-2] else 0.0
+    r6 = c / closes[-7] - 1 if closes[-7] else 0.0
+    r24 = c / closes[-25] - 1 if closes[-25] else 0.0
+    returns = [closes[i] / closes[i - 1] - 1 for i in range(max(1, end - 23), end + 1)]
+    vol = statistics.pstdev(returns) if len(returns) > 1 else 0.0
+    sma24 = statistics.fmean(closes[-24:])
+    sma48 = statistics.fmean(closes[-48:])
+    volume_base = statistics.fmean(volumes[-24:])
+    volume_ratio = volumes[-1] / volume_base if volume_base > 0 else 1.0
+    return (r1, r6, r24, vol, c / sma24 - 1, sma24 / sma48 - 1, math.log(max(volume_ratio, 1e-9)))
+
+
+def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> list[Sample]:
+    """Create labelled examples only where the complete 24-bar future exists."""
+    cost = cost_bps / 10_000
+    samples: list[Sample] = []
+    for i in range(FEATURE_LOOKBACK - 1, len(bars) - HORIZON_BARS):
+        features = _features(bars, i)
+        entry = bars[i].close
+        future = bars[i + HORIZON_BARS].close
+        outcome = future / entry - 1
+        if outcome > cost:
+            label = "up"
+        elif outcome < -cost:
+            label = "down"
+        else:
+            label = "flat"
+        samples.append(Sample(bars[i].time, features, outcome, label))
+    return samples
+
+
+def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, ...]) -> float:
+    return math.sqrt(sum(((x - y) / s) ** 2 for x, y, s in zip(a, b, scales)))
+
+
+def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
+    """Walk-forward prediction: training labels must have matured before latest bar."""
+    if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
+        return {"ready": False, "reason": "insufficient_history", "bars_available": len(bars)}
+    current_index = len(bars) - 1
+    current = _features(bars, current_index)
+    if current is None:
+        return {"ready": False, "reason": "insufficient_features", "bars_available": len(bars)}
+    samples = build_samples(bars, cost_bps)
+    cutoff = bars[-1].time - timedelta(hours=HORIZON_BARS)
+    training = [s for s in samples if s.time + timedelta(hours=HORIZON_BARS) <= bars[-1].time]
+    if len(training) < MIN_TRAINING_SAMPLES:
+        return {"ready": False, "reason": "insufficient_matured_labels", "bars_available": len(bars),
+                "training_samples": len(training)}
+    dimensions = list(zip(*(s.features for s in training)))
+    scales = tuple(max(statistics.pstdev(d), 1e-6) for d in dimensions)
+    ranked = sorted(
+        ((_distance(current, s.features, scales), s) for s in training),
+        key=lambda item: (item[0], item[1].time),
+    )[:min(MAX_NEIGHBOURS, len(training))]
+    # Inverse-distance weights avoid giving near-duplicates disproportionate weight.
+    weighted: dict[str, float] = {"up": 0.0, "down": 0.0, "flat": 0.0}
+    returns: list[tuple[float, float]] = []
+    for distance, sample in ranked:
+        weight = 1.0 / max(distance, 0.05)
+        weighted[sample.label] += weight
+        returns.append((sample.outcome, weight))
+    total = sum(weighted.values())
+    probs = {key: value / total for key, value in weighted.items()}
+    expected = sum(value * weight for value, weight in returns) / sum(w for _, w in returns)
+    gross_up = [s.outcome for _, s in ranked if s.label == "up"]
+    gross_down = [s.outcome for _, s in ranked if s.label == "down"]
+    action = "WAIT"
+    if expected > cost_bps / 10_000 and probs["up"] > probs["down"] and probs["up"] >= 0.48:
+        action = "LONG"
+    elif expected < -(cost_bps / 10_000) and probs["down"] > probs["up"] and probs["down"] >= 0.48:
+        action = "SHORT"
+    return {
+        "ready": True, "action": action,
+        "probability_long": round(probs["up"], 6),
+        "probability_short": round(probs["down"], 6),
+        "probability_wait": round(probs["flat"], 6),
+        "expected_return": round(expected, 8),
+        "neighbours": len(ranked), "training_samples": len(training),
+        "bars_available": len(bars), "cost_bps": cost_bps,
+        "latest_bar": bars[-1].time.isoformat(),
+        "median_up_return": statistics.median(gross_up) if gross_up else None,
+        "median_down_return": statistics.median(gross_down) if gross_down else None,
+    }
+
+
+def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 720) -> list[Bar]:
+    query = urllib.parse.urlencode({
+        "venue": "eq.kraken", "pair": f"eq.{pair}",
+        "interval_minutes": f"eq.{TIMEFRAME_MINUTES}",
+        "select": "open_time,open,high,low,close,volume",
+        "order": "open_time.asc", "limit": str(limit),
+    })
+    url = f"{db.base}/market_candles?{query}"
+    req = urllib.request.Request(url, headers={
+        "apikey": db.key, "Authorization": f"Bearer {db.key}",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            rows = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise DataError(f"Could not read research bars for {pair}: {exc}") from exc
+    return [Bar(_dt(row["open_time"]), float(row["open"]), float(row["high"]),
+                float(row["low"]), float(row["close"]), float(row["volume"])) for row in rows]
+
+
+def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None:
+    latest = _dt(result["latest_bar"])
+    decision_time = latest + timedelta(hours=1)
+    probs = (result["probability_long"], result["probability_short"], result["probability_wait"])
+    action = result["action"]
+    thesis = (f"Empirical analogue model: {action}; estimated 24h net-of-cost direction "
+              f"from {result['neighbours']} nearest historical states.")
+    evidence = {
+        "model": MODEL_ID, "revision": MODEL_REVISION,
+        "expected_return_24h": result["expected_return"],
+        "cost_assumption_bps_round_trip": result["cost_bps"],
+        "nearest_neighbours": result["neighbours"],
+        "matured_training_samples": result["training_samples"],
+        "median_up_return": result["median_up_return"],
+        "median_down_return": result["median_down_return"],
+    }
+    row = {
+        "symbol": pair.split("/")[0], "timeframe": "1h",
+        "decision_time": decision_time.isoformat(), "bar_open_time": latest.isoformat(),
+        "action": action, "confidence": max(probs),
+        "probability_long": probs[0], "probability_short": probs[1],
+        "probability_wait": probs[2], "thesis": thesis,
+        "evidence_for": evidence,
+        "counterarguments": ["Historical analogues are not guarantees; market regimes can change.",
+                             "The current sample is limited to available Kraken hourly history."],
+        "invalidation": "Re-evaluate on the next fully closed hourly candle.",
+        "what_changes_my_mind": "A new closed candle changes the nearest-neighbour distribution or expected net return.",
+        "proposed_entry": None, "proposed_stop": None, "proposed_target": None,
+        "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
+        "prompt_version": "none_quantitative_v1", "bars_available": result["bars_available"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    body = json.dumps(row).encode()
+    url = f"{db.base}/atlas5_decisions?on_conflict=symbol%2Ctimeframe%2Cdecision_time"
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "apikey": db.key, "Authorization": f"Bearer {db.key}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=minimal",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            response.read()
+    except Exception as exc:
+        raise DataError(f"Could not persist decision for {pair}: {exc}") from exc
+
+
+def run_analysis() -> dict[str, Any]:
+    db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,VIRTUAL/USD,ZEC/USD,DOGE/USD,LINK/USD"
+    pairs = [p.strip() for p in pairs_raw.split(",") if p.strip()]
+    cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(DEFAULT_COST_BPS))
+    output = {}
+    for pair in pairs:
+        bars = _fetch_bars(db, pair)
+        result = predict(bars, cost_bps)
+        output[pair] = result
+        if result.get("ready"):
+            _write_decision(db, pair, result)
+    return output
