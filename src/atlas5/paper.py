@@ -84,7 +84,14 @@ def run_paper()->dict[str,Any]:
             updates={"last_managed_bar":bar_time,"updated_at":datetime.now(timezone.utc).isoformat()}
             action=managed["action"]
             if action=="EXIT":
-                exit_price=float(managed.get("exit_price") or managed.get("stop") or latest.close)
+                if managed["reason"]=="protective_or_trailing_stop_touched":
+                    exit_price=float(managed["stop"])
+                    gapped=(latest.open<=exit_price if pos["side"]=="LONG" else latest.open>=exit_price)
+                    if gapped: exit_price=float(latest.open)
+                elif managed["reason"]=="empirical_second_target_reached":
+                    exit_price=float(managed.get("exit_price") or pos["target2"])
+                else:
+                    exit_price=float(latest.close)
                 direction=1 if pos["side"]=="LONG" else -1
                 gross=(exit_price/float(pos["entry_price"])-1)*direction
                 net=gross-float(pos["plan"].get("round_trip_cost_bps",60))/10000
