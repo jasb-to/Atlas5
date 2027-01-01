@@ -43,6 +43,26 @@ def _post_upsert(db: SupabaseRest, table: str, row: dict[str, Any], conflict: st
         raise DataError(f"Could not write {table}: {exc}") from exc
 
 
+def score_outcome(action: str, entry: float, exit_price: float, cost_bps: float,
+                  probability_long: float, probability_short: float,
+                  probability_wait: float) -> dict[str, Any]:
+    if entry <= 0 or exit_price <= 0:
+        raise ValueError("Outcome prices must be positive")
+    gross = exit_price / entry - 1
+    cost = cost_bps / 10_000
+    net = gross - cost if action == "LONG" else (-gross - cost if action == "SHORT" else 0.0)
+    actual = "UP" if gross > cost else ("DOWN" if gross < -cost else "FLAT")
+    target = {"UP": (1, 0, 0), "DOWN": (0, 1, 0), "FLAT": (0, 0, 1)}[actual]
+    probs = (probability_long, probability_short, probability_wait)
+    brier = sum((p - t) ** 2 for p, t in zip(probs, target))
+    correct = ((action == "LONG" and actual == "UP") or
+               (action == "SHORT" and actual == "DOWN") or
+               (action == "WAIT" and actual == "FLAT"))
+    return {"actual_return": gross, "realized_net_return": net,
+            "actual_direction": actual, "brier_score": brier,
+            "was_directionally_correct": correct}
+
+
 def run_evaluation() -> dict[str, int]:
     db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
     decisions = _get(db, "atlas5_decisions", {
@@ -85,26 +105,19 @@ def run_evaluation() -> dict[str, int]:
             continue
         entry = float(entry_rows[0]["close"])
         exit_price = float(exit_rows[0]["close"])
-        gross = exit_price / entry - 1
         action = decision["action"]
-        net = gross - cost if action == "LONG" else (-gross - cost if action == "SHORT" else 0.0)
-        actual = "UP" if gross > cost else ("DOWN" if gross < -cost else "FLAT")
         pl = float(decision["probability_long"])
         ps = float(decision["probability_short"])
         pw = float(decision["probability_wait"])
-        target = {"UP": (1, 0, 0), "DOWN": (0, 1, 0), "FLAT": (0, 0, 1)}[actual]
-        brier = (pl-target[0])**2 + (ps-target[1])**2 + (pw-target[2])**2
-        correct = ((action == "LONG" and actual == "UP") or
-                   (action == "SHORT" and actual == "DOWN") or
-                   (action == "WAIT" and actual == "FLAT"))
+        scored = score_outcome(action, entry, exit_price, cost * 10_000, pl, ps, pw)
         row = {
             "decision_id": decision_id, "symbol": symbol, "timeframe": "4h",
             "decision_time": decision_time.isoformat(), "entry_price": entry,
-            "exit_price": exit_price, "actual_return": gross,
-            "realized_net_return": net, "actual_direction": actual,
+            "exit_price": exit_price, "actual_return": scored["actual_return"],
+            "realized_net_return": scored["realized_net_return"], "actual_direction": scored["actual_direction"],
             "predicted_action": action, "probability_long": pl,
             "probability_short": ps, "probability_wait": pw,
-            "brier_score": brier, "was_directionally_correct": correct,
+            "brier_score": scored["brier_score"], "was_directionally_correct": scored["was_directionally_correct"],
             "model_id": decision["model_id"], "model_revision": decision["model_revision"],
             "evaluated_at": now.isoformat(),
         }
