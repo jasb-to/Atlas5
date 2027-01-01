@@ -1,60 +1,84 @@
 # Atlas5
 
-Atlas5 is an independent quantitative cryptocurrency research and paper-trading intelligence system.
+Atlas5 is an independent quantitative cryptocurrency research and paper-trading intelligence system. It runs in GitHub Actions and stores market history and research decisions in the dedicated Atlas5 Supabase project.
 
-## First milestone: trustworthy market data
+## Current market universe
 
-The initial implementation establishes a reproducible data pipeline:
+Kraken USD spot markets:
+- XBT/USD (Bitcoin)
+- ETH/USD (Ethereum)
+- SOL/USD (Solana)
+- SUI/USD
+- VIRTUAL/USD (Virtuals Protocol)
+- ZEC/USD (Zcash)
+- DOGE/USD (Dogecoin)
+- LINK/USD (Chainlink)
 
-- Kraken public OHLCV ingestion (no exchange credentials and no trading).
-- Closed-candle handling: Kraken's newest OHLC row is treated as incomplete and excluded.
-- Strict candle validation and deterministic deduplication.
-- Supabase persistence through the PostgREST API.
-- GitHub Actions scheduled execution; no local scheduler.
-- Explicit retention cleanup for old market candles and ingestion logs.
-- Integration with the existing Atlas5 decision, trade, and learning ledgers. The ingestion foundation does not create duplicate prediction or trade tables.
+BTC and ETH remain the core benchmarks. The six additions are SOL, SUI, VIRTUAL, ZEC, DOGE and LINK. Kraken is the primary data source. No MEXC connection or exchange trading credentials are used.
 
-## Architecture
+## Current pipeline
 
-`Kraken -> ingestion/validation -> Supabase market data -> research -> prediction -> evaluation -> paper trading`
+Kraken OHLC -> closed-candle validation -> Supabase -> empirical research model -> recorded decision -> later outcome evaluation
 
-The existing Atlas5 database already contains decision, trade, market-snapshot, engine-checkpoint, and learning tables. This milestone adds only `market_candles` and `ingestion_runs`; it preserves the existing schema and records.
+### Data collection
+- Kraken public OHLCV ingestion on 1h, 4h and 1d intervals.
+- Only completed candles are stored; Kraken's newest in-progress candle is excluded.
+- Strict OHLC validation, deterministic deduplication and idempotent upserts.
+- Hourly GitHub Actions execution; no local scheduler.
+- Existing Atlas5 decision, trade and learning ledgers are preserved.
 
-The quantitative research and prediction layers will be developed only after data integrity is demonstrated. LLM-generated explanations will never substitute for calibrated statistical predictions.
+### Quantitative baseline
 
-## Configuration
+The first research model is a transparent empirical analogue model, not an LLM guessing prices:
+- Builds features from trailing returns, realised volatility, trend and relative volume.
+- Compares the latest closed hourly state with earlier historical states.
+- Uses only historical examples whose full 24-hour forward outcome had matured before the prediction cutoff.
+- Estimates LONG / SHORT / WAIT probabilities and expected 24-hour return from nearest historical analogues.
+- Applies an explicit configurable round-trip cost assumption (default 60 basis points).
+- Requires a minimum sample count; otherwise it records no decision rather than fabricating confidence.
+- Writes idempotent decisions to the existing atlas5_decisions table with model revision and evidence metadata.
 
-Set these GitHub Actions repository secrets:
+This is a research baseline, not a proven profitable strategy. It does not place orders. Estimates are limited by the available history and must be evaluated out of sample before being trusted.
 
-- `SUPABASE_URL`: URL of the dedicated Atlas5 Supabase project.
-- `SUPABASE_SERVICE_ROLE_KEY`: service-role key for that same project. Never commit it or expose it to client-side code.
+## GitHub Actions
+
+Two independent workflows run in GitHub Actions:
+- .github/workflows/market-data.yml: hourly Kraken ingestion at minute 17.
+- .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion.
+- .github/workflows/tests.yml: automated unit tests on pushes and pull requests.
+
+Both production workflows use repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Never commit or expose the service-role key.
 
 Optional repository variables:
+- ATLAS5_PAIRS: comma-separated Kraken pair names; defaults to the eight markets above.
+- ATLAS5_INTERVALS: Kraken minute intervals; default 60,240,1440.
+- ATLAS5_RETENTION_DAYS: market candle retention; default 730.
+- ATLAS5_RUN_RETENTION_DAYS: ingestion log retention; default 90.
+- ATLAS5_ROUND_TRIP_COST_BPS: model cost assumption; default 60 basis points.
 
-- `ATLAS5_PAIRS`: comma-separated Kraken pair names; default `XBT/USD,ETH/USD`.
-- `ATLAS5_INTERVALS`: comma-separated Kraken minute intervals; default `60,240,1440`.
-- `ATLAS5_RETENTION_DAYS`: candle retention; default `730`.
-- `ATLAS5_RUN_RETENTION_DAYS`: ingestion-run retention; default `90`.
+## Research integrity and limitations
+- Features at time t use only candles available at t.
+- Training labels are excluded until their entire 24-hour forward horizon has elapsed.
+- The model does not fill no-trade intervals with invented prices.
+- Fees, spread and slippage are represented by a configurable round-trip cost assumption; this is not venue-specific execution modelling.
+- Historical performance is not evidence of future returns. Walk-forward and untouched out-of-sample evaluation is required before any strategy is considered for paper trading.
+- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. Deeper OHLCVT archive import remains a separate historical-data milestone.
 
-The market-data migration is `supabase/migrations/0001_market_data_foundation.sql`. It is safe to apply to the existing Atlas5 project because it adds only the two ingestion tables and does not replace the existing decision/trade/learning schema.
-
-## Run locally for development
+## Development
 
 Python 3.12+:
-
 ```bash
 python -m pip install -e ".[dev]"
-python -m atlas5.cli ingest
 pytest
+python -m atlas5.cli ingest
+python -m atlas5.cli analyse
 ```
 
-Local execution is for development and testing only. Scheduled production ingestion runs in GitHub Actions.
+Local execution is for development and testing only. Scheduled production work runs in GitHub Actions.
 
-## Safety and scope
-
+## Safety
 - Public Kraken market data only.
 - No MEXC connection.
-- No live trading, exchange keys, order placement, or automatic execution.
-- No fixed indicator-based trading strategy.
-- No claim of profitability.
-- Retention applies only to the new market-data and ingestion-run tables; existing Atlas5 records are untouched.
+- No live trading, order placement or automatic execution.
+- No LLM-generated probabilities; numerical estimates come from the explicit quantitative model.
+- No dashboard until data quality, research evaluation and decision tracking are reliable.
