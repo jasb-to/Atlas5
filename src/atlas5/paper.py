@@ -152,3 +152,14 @@ def run_paper()->dict[str,Any]:
             _event(db,rows[0],"ENTRY",bar_time,"Promoted signal filled at next 4H candle open",fill,1,None,plan)
             summary["opened"]+=1; summary["events"]+=1
     return summary
+
+
+def run_telegram_test()->dict[str,Any]:
+    """Send one explicit diagnostic message; never reads or mutates paper-trading state."""
+    if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("TELEGRAM_CHAT_ID"):
+        raise PaperError("Telegram test requires TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.")
+    stamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    message=f"Atlas5 TEST notification\nTelegram delivery is working.\nSent: {stamp}\nNo trade was opened and no trading data was changed."
+    if not _telegram(message):
+        raise PaperError("Telegram API did not confirm delivery. Check the GitHub Actions secrets and that the bot chat has been started.")
+    return {"telegram_test":"sent","sent_at":stamp,"paper_state_changed":False}
