@@ -34,9 +34,11 @@ The first research model is a transparent empirical analogue model, not an LLM g
 - Compares the latest closed four-hour state with earlier historical states.
 - Uses only historical examples whose full 24-hour forward outcome had matured before the prediction cutoff.
 - Estimates LONG / SHORT / WAIT probabilities and expected 24-hour return from nearest historical analogues.
+- Runs a rolling-origin walk-forward backtest. Each historical prediction is trained only on examples whose 24-hour outcome had matured before that test timestamp; reports trade count, win rate, compounded net return, drawdown, profit factor and buy-and-hold benchmark.
 - Applies an explicit configurable round-trip cost assumption (default 60 basis points).
 - Requires a minimum sample count; otherwise it records no decision rather than fabricating confidence.
 - Writes idempotent decisions to the existing atlas5_decisions table with model revision and evidence metadata.
+- Evaluates each decision after its 24-hour horizon has elapsed and records realized direction, net directional return, correctness and Brier score in the new atlas5_decision_outcomes ledger.
 
 This is a research baseline, not a proven profitable strategy. It does not place orders. Estimates are limited by the available history and must be evaluated out of sample before being trusted.
 
@@ -62,7 +64,7 @@ Optional repository variables:
 - The model does not fill no-trade intervals with invented prices.
 - Fees, spread and slippage are represented by a configurable round-trip cost assumption; this is not venue-specific execution modelling.
 - Historical performance is not evidence of future returns. Walk-forward and untouched out-of-sample evaluation is required before any strategy is considered for paper trading.
-- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. Deeper OHLCVT archive import remains a separate historical-data milestone.
+- Kraken REST OHLC is limited to the latest 720 completed candles per pair/interval. Deeper OHLCVT archive import remains a separate historical-data milestone. The outcome ledger will only begin filling after each newly recorded decision has had its full 24-hour evaluation window.
 
 ## Development
 
@@ -72,6 +74,7 @@ python -m pip install -e ".[dev]"
 pytest
 python -m atlas5.cli ingest
 python -m atlas5.cli analyse
+python -m atlas5.cli evaluate
 ```
 
 Local execution is for development and testing only. Scheduled production work runs in GitHub Actions.
