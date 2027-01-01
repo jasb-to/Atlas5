@@ -169,9 +169,9 @@ class SupabaseRest:
         candle_cutoff = _utc_timestamp(now - candle_days * 86400)
         run_cutoff = _utc_timestamp(now - run_days * 86400)
         self.request("market_candles", "DELETE", query="open_time=lt." +
-                     urllib.parse.quote(candle_cutoff, safe=":-+.TZ"))
+                     urllib.parse.quote(candle_cutoff, safe=":-.TZ"))
         self.request("ingestion_runs", "DELETE", query="started_at=lt." +
-                     urllib.parse.quote(run_cutoff, safe=":-+.TZ"))
+                     urllib.parse.quote(run_cutoff, safe=":-.TZ"))
 
 
 def run_ingestion() -> dict[str, int]:
