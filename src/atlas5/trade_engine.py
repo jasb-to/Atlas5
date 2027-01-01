@@ -171,8 +171,9 @@ def build_trade_plan(bars: Sequence[Any], side: str, cost_bps: float = 60.0,
         "expected_net_r": round(expected_net / risk_pct, 4),
         "round_trip_cost_bps": cost_bps, "analogue_count": len(analogue_paths),
         "holding_horizon_bars": horizon_bars, "atr": round(atr, 10),
-        "invalidation": "A completed four-hour candle closes beyond the structural stop.",
-        "expiry": "Cancel if the next four-hour candle opens beyond the planned entry by more than 0.25 ATR.",
+        "invalidation": "Exit when traded price reaches the protective stop; a same-candle stop/target collision is scored stop-first.",
+        "expiry": ("Cancel if the next four-hour open is more than 0.25 ATR above entry." if side == "LONG"
+                   else "Cancel if the next four-hour open is more than 0.25 ATR below entry."),
         "method": "matured_nearest_state_OHLC_barrier_quantiles_v1",
     }
 
