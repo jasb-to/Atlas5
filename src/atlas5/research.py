@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from atlas5.market_data import DataError, SupabaseRest
+from atlas5.backtest import walk_forward_backtest
 
 MODEL_ID = "atlas5_empirical_analogue"
 MODEL_REVISION = "0.1.0"
@@ -218,6 +219,8 @@ def run_analysis() -> dict[str, Any]:
     for pair in pairs:
         bars = _fetch_bars(db, pair)
         result = predict(bars, cost_bps)
+        if result.get("ready"):
+            result["walk_forward"] = walk_forward_backtest(bars, cost_bps)
         output[pair] = result
         if result.get("ready"):
             _write_decision(db, pair, result)
