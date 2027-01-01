@@ -1,6 +1,6 @@
 # Atlas5
 
-Atlas5 is an independent quantitative cryptocurrency research and paper-trading intelligence system. It is not connected to, derived from, or dependent on any other trading project.
+Atlas5 is an independent quantitative cryptocurrency research and paper-trading intelligence system.
 
 ## First milestone: trustworthy market data
 
@@ -12,11 +12,13 @@ The initial implementation establishes a reproducible data pipeline:
 - Supabase persistence through the PostgREST API.
 - GitHub Actions scheduled execution; no local scheduler.
 - Explicit retention cleanup for old market candles and ingestion logs.
-- Database tables for future prediction and outcome records, without pretending those models exist yet.
+- Integration with the existing Atlas5 decision, trade, and learning ledgers. The ingestion foundation does not create duplicate prediction or trade tables.
 
 ## Architecture
 
 `Kraken -> ingestion/validation -> Supabase market data -> research -> prediction -> evaluation -> paper trading`
+
+The existing Atlas5 database already contains decision, trade, market-snapshot, engine-checkpoint, and learning tables. This milestone adds only `market_candles` and `ingestion_runs`; it preserves the existing schema and records.
 
 The quantitative research and prediction layers will be developed only after data integrity is demonstrated. LLM-generated explanations will never substitute for calibrated statistical predictions.
 
@@ -34,7 +36,7 @@ Optional repository variables:
 - `ATLAS5_RETENTION_DAYS`: candle retention; default `730`.
 - `ATLAS5_RUN_RETENTION_DAYS`: ingestion-run retention; default `90`.
 
-Apply `supabase/migrations/0001_market_data_foundation.sql` to the dedicated Atlas5 Supabase project before enabling scheduled ingestion.
+The market-data migration is `supabase/migrations/0001_market_data_foundation.sql`. It is safe to apply to the existing Atlas5 project because it adds only the two ingestion tables and does not replace the existing decision/trade/learning schema.
 
 ## Run locally for development
 
@@ -55,4 +57,4 @@ Local execution is for development and testing only. Scheduled production ingest
 - No live trading, exchange keys, order placement, or automatic execution.
 - No fixed indicator-based trading strategy.
 - No claim of profitability.
-- Do not point this project at another application's database.
+- Retention applies only to the new market-data and ingestion-run tables; existing Atlas5 records are untouched.
