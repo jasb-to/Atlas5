@@ -51,3 +51,29 @@ def test_costs_are_included_in_action_threshold():
     assert low_cost["ready"] and high_cost["ready"]
     assert high_cost["cost_bps"] == 500
     assert high_cost["expected_return"] == low_cost["expected_return"]
+
+
+def test_trade_quality_gate_rejects_unprofitable_or_underperforming_exit():
+    from atlas5.research import trade_quality_gate
+    weak = {
+        "dynamic_exit": {"trades": 100, "average_net_return": -0.001,
+                         "profit_factor": 0.8, "max_drawdown": 0.2},
+        "fixed_target": {"average_net_return": 0.001},
+        "hold_to_horizon": {"average_net_return": 0.0},
+    }
+    assert trade_quality_gate(weak)["ready"] is False
+    assert trade_quality_gate(weak)["reason"] == "non_positive_dynamic_net_expectancy"
+
+
+def test_trade_quality_gate_requires_enough_oos_trades_and_beats_baselines():
+    from atlas5.research import trade_quality_gate
+    insufficient = {"dynamic_exit": {"trades": 10, "average_net_return": 0.01,
+                                     "profit_factor": 1.5, "max_drawdown": 0.1}}
+    assert trade_quality_gate(insufficient)["reason"] == "insufficient_out_of_sample_trade_count"
+    strong = {
+        "dynamic_exit": {"trades": 80, "average_net_return": 0.004,
+                         "profit_factor": 1.25, "max_drawdown": 0.2},
+        "fixed_target": {"average_net_return": 0.002},
+        "hold_to_horizon": {"average_net_return": 0.001},
+    }
+    assert trade_quality_gate(strong)["ready"] is True
