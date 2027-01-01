@@ -37,17 +37,21 @@ The first research model is a transparent empirical analogue model, not an LLM g
 - Estimates LONG / SHORT / WAIT probabilities and expected 24-hour return from nearest historical analogues.
 - Runs a rolling-origin walk-forward backtest. Each historical prediction is trained only on examples whose 24-hour outcome had matured before that test timestamp; reports trade count, win rate, compounded net return, drawdown, profit factor and buy-and-hold benchmark.
 - Applies an explicit configurable round-trip cost assumption (default 60 basis points).
+- A directional call is not promoted to a trade plan unless the new trade engine can derive a structural stop and empirically calibrated take-profit from matured nearest-state OHLC paths. Candidate targets are scored by target-before-stop frequency and expected net return after costs; weak or negative-expectancy plans are downgraded to WAIT.
+- Stop/target calibration uses actual high/low paths, not fixed 2R/5R multipliers. If a candle touches both stop and target, the backtest assumes the stop happened first.
+- Trade plans include entry assumptions, stop, first and optional second target, target/stop-first probabilities, expected net return, expiry and invalidation conditions.
+- Adaptive position management reassesses closed candles, protects gains with a non-widening volatility trail, takes a partial at the empirical first target, extends only when momentum remains supportive, and exits on a confirmed reversal. Trailing stops are calculated from prior candles to avoid same-candle lookahead.
 - Requires a minimum sample count; otherwise it records no decision rather than fabricating confidence.
 - Writes idempotent decisions to the existing atlas5_decisions table with model revision and evidence metadata.
 - Evaluates each decision after its 24-hour horizon has elapsed and records realized direction, net directional return, correctness and Brier score in the new atlas5_decision_outcomes ledger.
 
-This is a research baseline, not a proven profitable strategy. It does not place orders. Estimates are limited by the available history and must be evaluated out of sample before being trusted.
+This is a research and paper-trading foundation, not a proven profitable strategy. It does not place orders. The current adaptive manager is a deterministic, testable baseline rather than a trained exit policy; its performance must be measured walk-forward against fixed-target and hold-to-horizon baselines before any strategy is trusted.
 
 ## GitHub Actions
 
 Two independent workflows run in GitHub Actions:
 - .github/workflows/market-data.yml: hourly Kraken ingestion at minute 17.
-- .github/workflows/analysis.yml: hourly quantitative analysis at minute 37, after ingestion; it evaluates the four-hour timeframe with a 24-hour outcome horizon.
+- .github/workflows/analysis.yml: quantitative analysis at minute 37 after each completed four-hour candle (00:37, 04:37, 08:37, 12:37, 16:37 and 20:37 UTC), after hourly ingestion; the 24-hour directional evaluation remains a separate research metric.
 - .github/workflows/tests.yml: automated unit tests on pushes and pull requests.
 - .github/workflows/history-backfill.yml: manual one-time full-history import; downloads and checksum-verifies Kraken's five archive parts, then imports hourly, 4h and daily history for all eight markets.
 
