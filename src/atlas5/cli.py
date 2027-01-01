@@ -8,11 +8,12 @@ from atlas5.market_data import run_ingestion
 from atlas5.research import run_analysis
 from atlas5.outcomes import run_evaluation
 from atlas5.history_import import run_archive_import
+from atlas5.paper import run_paper
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="atlas5")
-    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "import-history"])
+    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "paper", "import-history"])
     parser.add_argument("--archive", help="Path to a combined Kraken OHLCVT ZIP archive")
     args = parser.parse_args()
     if args.command == "ingest":
@@ -21,6 +22,8 @@ def main() -> None:
         result = run_analysis()
     elif args.command == "evaluate":
         result = run_evaluation()
+    elif args.command == "paper":
+        result = run_paper()
     else:
         if not args.archive:
             parser.error("import-history requires --archive")
