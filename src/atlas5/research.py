@@ -224,7 +224,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
 def run_analysis() -> dict[str, Any]:
     from atlas5.backtest import walk_forward_backtest
     db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
-    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,VIRTUAL/USD,ZEC/USD,DOGE/USD,LINK/USD"
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,HYPE/USD,NEAR/USD,DOGE/USD,LINK/USD"
     pairs = [p.strip() for p in pairs_raw.split(",") if p.strip()]
     cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(DEFAULT_COST_BPS))
     max_bars = int(os.getenv("ATLAS5_RESEARCH_MAX_BARS") or "5000")
