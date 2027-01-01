@@ -13,6 +13,7 @@ def test_import_archive_streams_selected_csv_and_keeps_vwap_null(tmp_path):
     archive_path = tmp_path / "sample.zip"
     row = "1700000000,100,110,95,105,12.5,42\n"
     with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("XBTUSD_60.csv", row)
         archive.writestr("XBTUSD_240.csv", row)
         archive.writestr("XBTUSD_1440.csv", row)
 
@@ -30,7 +31,7 @@ def test_import_archive_streams_selected_csv_and_keeps_vwap_null(tmp_path):
 
     db = FakeDB()
     totals = import_archive(str(archive_path), db, pairs=("XBT/USD",))
-    assert totals == {"XBT/USD/240": 1, "XBT/USD/1440": 1}
-    assert len(db.candles) == 2
+    assert totals == {"XBT/USD/60": 1, "XBT/USD/240": 1, "XBT/USD/1440": 1}
+    assert len(db.candles) == 3
     assert all(candle.vwap is None for candle in db.candles)
     assert db.runs[0]["status"] == "success"
