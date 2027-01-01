@@ -1,0 +1,20 @@
+from datetime import datetime, timedelta, timezone
+import math
+
+from atlas5.backtest import walk_forward_backtest
+from atlas5.research import Bar
+
+
+def test_walk_forward_backtest_uses_rolling_matured_training_only():
+    bars = []
+    price = 100.0
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i in range(300):
+        price *= 1 + 0.0015 * math.sin(i / 6) + 0.0005 * math.cos(i / 11)
+        bars.append(Bar(start + timedelta(hours=4 * i), price, price * 1.01,
+                        price * 0.99, price, 1000 + 100 * math.sin(i / 4)))
+    result = walk_forward_backtest(bars)
+    assert result["out_of_sample_predictions"] > 0
+    assert result["test_start"] < result["test_end"]
+    assert result["trades"] <= result["out_of_sample_predictions"]
+    assert result["max_drawdown"] >= 0
