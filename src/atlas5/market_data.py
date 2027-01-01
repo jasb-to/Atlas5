@@ -99,6 +99,10 @@ def parse_kraken_ohlc(payload: dict[str, Any], pair: str,
             )
         except (TypeError, ValueError, OverflowError) as exc:
             raise DataError("OHLC row contains invalid fields") from exc
+        # Kraken zero-count rows are no-trade intervals (their VWAP may be 0).
+        # Omit them rather than synthesising a flat candle.
+        if candle.trade_count == 0:
+            continue
         validate_candle(candle)
         candles.append(candle)
 
