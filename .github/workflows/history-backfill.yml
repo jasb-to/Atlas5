@@ -1,0 +1,61 @@
+name: Atlas5 one-time Kraken history backfill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas5-history-backfill
+  cancel-in-progress: false
+
+jobs:
+  import-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out Atlas5
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Atlas5
+        run: python -m pip install .
+      - name: Download, verify and assemble Kraken archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://assets.kraken.com/marketing/institutions"
+          archive="/tmp/Kraken_OHLCVT_Full.zip"
+          : > "$archive"
+          parts=(
+            "12ce809a0cc12c421f9bb871434f71eca8b3c258cb194efae258318a683b9491"
+            "7086e1915e79b5157fae05978ca9603da7f918a091652b5fdedda7d7a53d03ee"
+            "880fcf84e177e50ca946f3f5cb6d57c721a4950853ca1bf6bdde526896013cc1"
+            "3fa1fdfbb94c5a3cc861068a11b5c309502a8ac8da0f4c6f091c5a2968451157"
+            "db2c8b80c92a2e09b3f71f464b0b55574bd56c645d2560169dbbe4887b9c00eb"
+          )
+          for index in 0 1 2 3 4; do
+            part=$(printf "%02d" "$index")
+            file="/tmp/Kraken_OHLCVT_Full.zip.part$part"
+            curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+              --max-time 7200 "$base/Kraken_OHLCVT_Full.zip.part$part" -o "$file"
+            printf "%s  %s\n" "${parts[$index]}" "$file" | sha256sum --check -
+            cat "$file" >> "$archive"
+            rm -f "$file"
+            df -h /tmp
+          done
+          expected="bc273e9027470b07d790a7fa4df9bb43f0dfc527c20c6ecae48402e123e7b1c7"
+          actual=$(sha256sum "$archive" | cut -d ' ' -f1)
+          test "$actual" = "$expected"
+      - name: Import selected 4h and daily history
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m atlas5.cli import-history --archive /tmp/Kraken_OHLCVT_Full.zip
+      - name: Remove downloaded archive
+        if: always()
+        run: rm -f /tmp/Kraken_OHLCVT_Full.zip /tmp/Kraken_OHLCVT_Full.zip.part*
