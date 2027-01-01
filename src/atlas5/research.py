@@ -192,6 +192,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "median_up_return": result["median_up_return"],
         "median_down_return": result["median_down_return"],
         "trade_plan": plan,
+        "trade_backtest": result.get("trade_backtest"),
     }
     row = {
         "symbol": pair.split("/")[0], "timeframe": "4h",
@@ -233,7 +234,7 @@ def run_analysis() -> dict[str, Any]:
     cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(DEFAULT_COST_BPS))
     max_bars = int(os.getenv("ATLAS5_RESEARCH_MAX_BARS") or "5000")
     output = {}
-    from atlas5.trade_engine import build_trade_plan
+    from atlas5.trade_engine import build_trade_plan, walk_forward_trade_backtest
     for pair in pairs:
         bars = _fetch_bars(db, pair, max_bars)
         result = predict(bars, cost_bps)
@@ -246,7 +247,8 @@ def run_analysis() -> dict[str, Any]:
                     result["trade_plan_rejection"] = plan.get("reason", "plan_not_valid")
             else:
                 result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
-            result["walk_forward"] = walk_forward_backtest(bars, cost_bps)
+            result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24)
+            result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48)
         output[pair] = result
         if result.get("ready"):
             _write_decision(db, pair, result)
