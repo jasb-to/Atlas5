@@ -193,6 +193,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "median_down_return": result["median_down_return"],
         "trade_plan": plan,
         "trade_backtest": result.get("trade_backtest"),
+        "trade_quality_gate": result.get("trade_quality_gate"),
     }
     row = {
         "symbol": pair.split("/")[0], "timeframe": "4h",
@@ -205,9 +206,9 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
                              "The current sample is limited to available Kraken four-hour history."],
         "invalidation": "Re-evaluate on the next fully closed four-hour candle.",
         "what_changes_my_mind": "A new closed candle changes the nearest-neighbour distribution or expected net return.",
-        "proposed_entry": plan.get("entry") if plan.get("ready") else None,
-        "proposed_stop": plan.get("stop") if plan.get("ready") else None,
-        "proposed_target": plan.get("target1") if plan.get("ready") else None,
+        "proposed_entry": plan.get("entry") if plan.get("ready") and action in {"LONG", "SHORT"} else None,
+        "proposed_stop": plan.get("stop") if plan.get("ready") and action in {"LONG", "SHORT"} else None,
+        "proposed_target": plan.get("target1") if plan.get("ready") and action in {"LONG", "SHORT"} else None,
         "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
         "prompt_version": "empirical_trade_plan_v1", "bars_available": result["bars_available"],
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -224,6 +225,36 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
             response.read()
     except Exception as exc:
         raise DataError(f"Could not persist decision for {pair}: {exc}") from exc
+
+
+def trade_quality_gate(backtest: dict[str, Any], min_trades: int = 30,
+                       min_profit_factor: float = 1.10,
+                       max_drawdown: float = 0.35) -> dict[str, Any]:
+    """Conservative promotion gate based on rolling-origin trade-path results."""
+    dynamic = backtest.get("dynamic_exit") or {}
+    fixed = backtest.get("fixed_target") or {}
+    hold = backtest.get("hold_to_horizon") or {}
+    trades = int(dynamic.get("trades") or 0)
+    average = dynamic.get("average_net_return")
+    pf = dynamic.get("profit_factor")
+    dd = dynamic.get("max_drawdown")
+    if trades < min_trades:
+        reason = "insufficient_out_of_sample_trade_count"
+    elif average is None or average <= 0:
+        reason = "non_positive_dynamic_net_expectancy"
+    elif not (pf == "infinite" or (isinstance(pf, (int, float)) and pf >= min_profit_factor)):
+        reason = "profit_factor_below_promotion_threshold"
+    elif dd is None or dd > max_drawdown:
+        reason = "drawdown_above_promotion_threshold"
+    elif fixed.get("average_net_return") is not None and average < fixed["average_net_return"]:
+        reason = "dynamic_exit_underperforms_fixed_target"
+    elif hold.get("average_net_return") is not None and average < hold["average_net_return"]:
+        reason = "dynamic_exit_underperforms_hold_baseline"
+    else:
+        reason = None
+    return {"ready": reason is None, "reason": reason, "trades": trades,
+            "minimum_trades": min_trades, "minimum_profit_factor": min_profit_factor,
+            "maximum_drawdown": max_drawdown}
 
 
 def run_analysis() -> dict[str, Any]:
@@ -249,6 +280,16 @@ def run_analysis() -> dict[str, Any]:
                 result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
             result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24)
             result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48)
+            gate = trade_quality_gate(
+                result["trade_backtest"],
+                min_trades=int(os.getenv("ATLAS5_MIN_WALK_FORWARD_TRADES") or "30"),
+                min_profit_factor=float(os.getenv("ATLAS5_MIN_PROFIT_FACTOR") or "1.10"),
+                max_drawdown=float(os.getenv("ATLAS5_MAX_WALK_FORWARD_DRAWDOWN") or "0.35"),
+            )
+            result["trade_quality_gate"] = gate
+            if result["action"] in {"LONG", "SHORT"} and not gate["ready"]:
+                result["action"] = "WAIT"
+                result["trade_plan_rejection"] = gate["reason"]
         output[pair] = result
         if result.get("ready"):
             _write_decision(db, pair, result)
