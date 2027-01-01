@@ -16,7 +16,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from atlas5.market_data import DataError, SupabaseRest
-from atlas5.backtest import walk_forward_backtest
 
 MODEL_ID = "atlas5_empirical_analogue"
 MODEL_REVISION = "0.1.0"
@@ -211,6 +210,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
 
 
 def run_analysis() -> dict[str, Any]:
+    from atlas5.backtest import walk_forward_backtest
     db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
     pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,VIRTUAL/USD,ZEC/USD,DOGE/USD,LINK/USD"
     pairs = [p.strip() for p in pairs_raw.split(",") if p.strip()]
