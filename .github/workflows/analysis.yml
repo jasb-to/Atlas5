@@ -31,12 +31,13 @@ jobs:
           cache: pip
       - name: Install Atlas5
         run: python -m pip install .
-      - name: Analyse closed hourly markets and record decisions
+      - name: Analyse closed four-hour markets and record decisions
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ATLAS5_PAIRS: ${{ vars.ATLAS5_PAIRS }}
           ATLAS5_ROUND_TRIP_COST_BPS: ${{ vars.ATLAS5_ROUND_TRIP_COST_BPS }}
+          ATLAS5_RESEARCH_MAX_BARS: ${{ vars.ATLAS5_RESEARCH_MAX_BARS }}
         run: |
           python -m atlas5.cli analyse
           python -m atlas5.cli evaluate
