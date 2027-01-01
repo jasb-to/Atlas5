@@ -30,21 +30,10 @@ def _ema(values: Sequence[float], period: int) -> float:
     return result
 
 def _features(bars: Sequence[Any], end: int) -> tuple[float, ...] | None:
-    if end < 47:
-        return None
-    closes = [b.close for b in bars[:end + 1]]
-    volumes = [b.volume for b in bars[:end + 1]]
-    close = closes[-1]
-    returns = [closes[i] / closes[i - 1] - 1 for i in range(max(1, end - 23), end + 1)]
-    volatility = statistics.pstdev(returns) if len(returns) > 1 else 0.0
-    sma24 = statistics.fmean(closes[-24:])
-    sma48 = statistics.fmean(closes[-48:])
-    volume_base = statistics.fmean(volumes[-24:])
-    volume_ratio = volumes[-1] / volume_base if volume_base > 0 else 1.0
-    return (close / closes[-2] - 1, close / closes[-7] - 1,
-            close / closes[-25] - 1, volatility,
-            close / sma24 - 1, sma24 / sma48 - 1,
-            math.log(max(volume_ratio, 1e-9)))
+    """Use the exact causal feature representation used by the decision model."""
+    from atlas5.research import _features as research_features
+    return research_features(list(bars), end)
+
 
 def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, ...]) -> float:
     return math.sqrt(sum(((x-y)/scale)**2 for x,y,scale in zip(a,b,scales)))
