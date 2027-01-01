@@ -1,0 +1,207 @@
+"""Kraken public OHLCV ingestion and Supabase persistence.
+
+Only completed candles are returned. No exchange credentials or trading endpoints
+are used anywhere in this module.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+KRAKEN_OHLC_URL = "https://api.kraken.com/0/public/OHLC"
+KRAKEN_INTERVALS = {1, 5, 15, 30, 60, 240, 1440, 10080, 21600}
+
+
+class DataError(RuntimeError):
+    """Raised when upstream market data is invalid or unavailable."""
+
+
+@dataclass(frozen=True)
+class Candle:
+    venue: str
+    pair: str
+    interval_minutes: int
+    open_time: str
+    open: float
+    high: float
+    low: float
+    close: float
+    vwap: float
+    volume: float
+    trade_count: int
+
+    def as_row(self) -> dict[str, Any]:
+        return {
+            "venue": self.venue, "pair": self.pair,
+            "interval_minutes": self.interval_minutes, "open_time": self.open_time,
+            "open": self.open, "high": self.high, "low": self.low,
+            "close": self.close, "vwap": self.vwap, "volume": self.volume,
+            "trade_count": self.trade_count,
+        }
+
+
+def _utc_timestamp(seconds: int | float) -> str:
+    return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
+
+
+def validate_candle(candle: Candle) -> None:
+    values = (candle.open, candle.high, candle.low, candle.close,
+              candle.vwap, candle.volume)
+    if not all(__import__("math").isfinite(value) for value in values):
+        raise DataError("Candle contains a non-finite numeric value")
+    if min(candle.open, candle.high, candle.low, candle.close, candle.vwap) <= 0:
+        raise DataError("Candle prices must be positive")
+    if candle.volume < 0 or candle.trade_count < 0:
+        raise DataError("Volume and trade count cannot be negative")
+    if candle.high < max(candle.open, candle.close, candle.low):
+        raise DataError("Candle high is below another OHLC value")
+    if candle.low > min(candle.open, candle.close, candle.high):
+        raise DataError("Candle low is above another OHLC value")
+    if candle.interval_minutes not in KRAKEN_INTERVALS:
+        raise DataError("Unsupported Kraken interval")
+
+
+def parse_kraken_ohlc(payload: dict[str, Any], pair: str,
+                      interval_minutes: int) -> list[Candle]:
+    errors = payload.get("error", [])
+    if errors:
+        raise DataError(f"Kraken API error: {errors}")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise DataError("Kraken response is missing result data")
+    data_keys = [key for key in result if key != "last"]
+    if len(data_keys) != 1:
+        raise DataError("Expected exactly one OHLC result series")
+    rows = result[data_keys[0]]
+    if not isinstance(rows, list):
+        raise DataError("Kraken OHLC series is malformed")
+
+    # Kraken documents the final row as the current, not-yet-committed interval.
+    candles: list[Candle] = []
+    for row in rows[:-1]:
+        if not isinstance(row, list) or len(row) < 8:
+            raise DataError("Malformed OHLC row")
+        try:
+            candle = Candle(
+                venue="kraken", pair=pair, interval_minutes=interval_minutes,
+                open_time=_utc_timestamp(int(row[0])),
+                open=float(row[1]), high=float(row[2]), low=float(row[3]),
+                close=float(row[4]), vwap=float(row[5]), volume=float(row[6]),
+                trade_count=int(row[7]),
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise DataError("OHLC row contains invalid fields") from exc
+        validate_candle(candle)
+        candles.append(candle)
+
+    # Stable ordering and de-duplication by candle identity.
+    unique = {c.open_time: c for c in candles}
+    return [unique[key] for key in sorted(unique)]
+
+
+def fetch_kraken_ohlc(pair: str, interval_minutes: int,
+                      timeout: int = 20) -> list[Candle]:
+    if interval_minutes not in KRAKEN_INTERVALS:
+        raise DataError(f"Unsupported Kraken interval: {interval_minutes}")
+    query = urllib.parse.urlencode({"pair": pair, "interval": interval_minutes})
+    request = urllib.request.Request(
+        f"{KRAKEN_OHLC_URL}?{query}",
+        headers={"User-Agent": "Atlas5/0.1 market-data-research"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, UnicodeDecodeError,
+            json.JSONDecodeError) as exc:
+        raise DataError(f"Kraken request failed for {pair}: {exc}") from exc
+    return parse_kraken_ohlc(payload, pair, interval_minutes)
+
+
+class SupabaseRest:
+    def __init__(self, url: str, service_key: str, timeout: int = 30):
+        if not url or not service_key:
+            raise DataError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required")
+        self.base = url.rstrip("/") + "/rest/v1"
+        self.key = service_key
+        self.timeout = timeout
+
+    def request(self, table: str, method: str, body: Any = None,
+                query: str = "", prefer: str = "return=minimal") -> None:
+        url = f"{self.base}/{table}" + (f"?{query}" if query else "")
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(url, data=data, method=method, headers={
+            "apikey": self.key, "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json", "Prefer": prefer,
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1000]
+            raise DataError(f"Supabase {method} {table} failed ({exc.code}): {detail}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise DataError(f"Supabase request failed: {exc}") from exc
+
+    def upsert_candles(self, candles: Iterable[Candle]) -> int:
+        rows = [c.as_row() for c in candles]
+        for start in range(0, len(rows), 500):
+            self.request(
+                "market_candles", "POST", rows[start:start + 500],
+                query="on_conflict=venue,pair,interval_minutes,open_time",
+                prefer="resolution=merge-duplicates,return=minimal",
+            )
+        return len(rows)
+
+    def insert_run(self, row: dict[str, Any]) -> None:
+        self.request("ingestion_runs", "POST", row)
+
+    def cleanup(self, candle_days: int, run_days: int) -> None:
+        now = time.time()
+        candle_cutoff = _utc_timestamp(now - candle_days * 86400)
+        run_cutoff = _utc_timestamp(now - run_days * 86400)
+        self.request("market_candles", "DELETE", query="open_time=lt." +
+                     urllib.parse.quote(candle_cutoff, safe=":-+.TZ"))
+        self.request("ingestion_runs", "DELETE", query="started_at=lt." +
+                     urllib.parse.quote(run_cutoff, safe=":-+.TZ"))
+
+
+def run_ingestion() -> dict[str, int]:
+    url = os.environ.get("SUPABASE_URL", "")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    pairs = [x.strip() for x in os.getenv("ATLAS5_PAIRS", "XBT/USD,ETH/USD").split(",") if x.strip()]
+    intervals = [int(x.strip()) for x in os.getenv("ATLAS5_INTERVALS", "60,240,1440").split(",") if x.strip()]
+    candle_days = int(os.getenv("ATLAS5_RETENTION_DAYS", "730"))
+    run_days = int(os.getenv("ATLAS5_RUN_RETENTION_DAYS", "90"))
+    if candle_days < 30 or run_days < 7:
+        raise DataError("Retention must be at least 30 candle days and 7 run days")
+
+    db = SupabaseRest(url, key)
+    started = datetime.now(timezone.utc)
+    inserted = 0
+    errors: list[str] = []
+    for pair in pairs:
+        for interval in intervals:
+            try:
+                candles = fetch_kraken_ohlc(pair, interval)
+                inserted += db.upsert_candles(candles)
+            except (DataError, ValueError) as exc:
+                errors.append(f"{pair}/{interval}: {exc}")
+
+    status = "success" if not errors else ("partial" if inserted else "failed")
+    db.insert_run({
+        "started_at": started.isoformat(),
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "status": status, "candles_upserted": inserted,
+        "error_summary": "\n".join(errors)[:4000] or None,
+    })
+    db.cleanup(candle_days, run_days)
+    if errors and not inserted:
+        raise DataError("; ".join(errors))
+    return {"candles_upserted": inserted, "errors": len(errors)}
