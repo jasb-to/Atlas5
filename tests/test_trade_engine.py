@@ -1,0 +1,44 @@
+from datetime import datetime, timedelta, timezone
+import math
+
+from atlas5.research import Bar
+from atlas5.trade_engine import build_trade_plan, manage_open_trade, _barrier_result
+
+def bars(count=260):
+    result=[]
+    price=100.0
+    start=datetime(2026,1,1,tzinfo=timezone.utc)
+    for i in range(count):
+        step=0.0015*math.sin(i/5)+0.0005*math.cos(i/13)
+        price*=1+step
+        result.append(Bar(start+timedelta(hours=4*i),price*0.999,price*1.008,
+                          price*0.992,price,1000+100*math.sin(i/7)))
+    return result
+
+def test_same_candle_stop_and_target_is_scored_as_stop():
+    path=[Bar(datetime.now(timezone.utc),100,110,90,105,1)]
+    assert _barrier_result(path,100,"LONG",0.05,0.05)==("STOP",-0.05)
+
+def test_trade_plan_never_returns_arbitrary_multiple_targets():
+    result=build_trade_plan(bars(), "LONG", cost_bps=20)
+    assert "ready" in result
+    if result["ready"]:
+        assert result["entry"] > result["stop"] > 0
+        assert result["target1"] > result["entry"]
+        assert result["target1_hit_probability"] >= 0.40
+        assert result["expected_net_return"] > 0
+        assert result["method"] == "matured_nearest_state_OHLC_barrier_quantiles_v1"
+
+def test_short_plan_levels_are_directionally_valid():
+    result=build_trade_plan(bars(), "SHORT", cost_bps=20)
+    assert "ready" in result
+    if result["ready"]:
+        assert result["stop"] > result["entry"] > result["target1"] > 0
+
+def test_management_never_widens_stop():
+    history=bars(80)
+    result=manage_open_trade(history,"LONG",history[-20].close,history[-20].close*0.97,
+                             history[-20].close*1.03,history[-20].close*1.06)
+    assert result["action"] in {"EXIT","TAKE_PARTIAL","MANAGE","WAIT"}
+    if "stop" in result:
+        assert result["stop"] >= history[-20].close*0.97
