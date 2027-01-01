@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import heapq
 from datetime import timedelta
 from typing import Any
 
@@ -25,8 +26,11 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             continue
         dimensions = list(zip(*(s.features for s in training)))
         scales = tuple(max(statistics.pstdev(d), 1e-6) for d in dimensions)
-        nearest = sorted(((_distance(test.features, s.features, scales), s)
-                          for s in training), key=lambda pair: (pair[0], pair[1].time))[:MAX_NEIGHBOURS]
+        nearest = heapq.nsmallest(
+            MAX_NEIGHBOURS,
+            ((_distance(test.features, s.features, scales), s) for s in training),
+            key=lambda pair: (pair[0], pair[1].time),
+        )
         weighted = {"up": 0.0, "down": 0.0, "flat": 0.0}
         outcomes = []
         for distance, sample in nearest:
