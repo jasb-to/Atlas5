@@ -191,14 +191,16 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
     prior = bars[-7:-1]
     if side == "LONG":
         peak = max(peak_price or entry, max(bar.high for bar in prior))
-        trailing = max(stop, peak - 1.6 * atr)
+        structural_trail = min(bar.low for bar in prior[-5:]) - 0.12 * atr
+        trailing = max(stop, structural_trail)
         ema_fast, ema_slow = _ema(closes[-12:], 5), _ema(closes[-20:], 12)
         reversal = closes[-1] < ema_fast and ema_fast < ema_slow and closes[-1] < closes[-3]
         stopped = last.low <= trailing
         target_hit = last.high >= target1
     else:
         peak = min(peak_price or entry, min(bar.low for bar in prior))
-        trailing = min(stop, peak + 1.6 * atr)
+        structural_trail = max(bar.high for bar in prior[-5:]) + 0.12 * atr
+        trailing = min(stop, structural_trail)
         ema_fast, ema_slow = _ema(closes[-12:], 5), _ema(closes[-20:], 12)
         reversal = closes[-1] > ema_fast and ema_fast > ema_slow and closes[-1] > closes[-3]
         stopped = last.high >= trailing
@@ -217,13 +219,15 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
                 "stop": round(trailing, 10), "peak_price": round(peak, 10)}
     if target_hit and not partial_taken:
         updated_peak = max(peak, last.high) if side == "LONG" else min(peak, last.low)
-        updated_trail = max(trailing, updated_peak - 1.6 * atr) if side == "LONG" else min(trailing, updated_peak + 1.6 * atr)
+        updated_structure = min(bar.low for bar in bars[-5:]) - 0.12 * atr if side == "LONG" else max(bar.high for bar in bars[-5:]) + 0.12 * atr
+        updated_trail = max(trailing, updated_structure) if side == "LONG" else min(trailing, updated_structure)
         return {"action": "TAKE_PARTIAL", "fraction": 0.5,
                 "reason": "empirical_first_target_reached",
                 "stop": round(updated_trail, 10), "peak_price": round(updated_peak, 10),
                 "next_target": target2}
     updated_peak = max(peak, last.high) if side == "LONG" else min(peak, last.low)
-    updated_trail = max(trailing, updated_peak - 1.6 * atr) if side == "LONG" else min(trailing, updated_peak + 1.6 * atr)
+    updated_structure = min(bar.low for bar in bars[-5:]) - 0.12 * atr if side == "LONG" else max(bar.high for bar in bars[-5:]) + 0.12 * atr
+    updated_trail = max(trailing, updated_structure) if side == "LONG" else min(trailing, updated_structure)
     if target_hit and target2 is not None:
         beyond = last.close > target1 if side == "LONG" else last.close < target1
         if beyond:
