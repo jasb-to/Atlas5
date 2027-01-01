@@ -19,8 +19,8 @@ from atlas5.market_data import DataError, SupabaseRest
 
 MODEL_ID = "atlas5_empirical_analogue"
 MODEL_REVISION = "0.1.0"
-TIMEFRAME_MINUTES = 60
-HORIZON_BARS = 24
+TIMEFRAME_MINUTES = 240
+HORIZON_BARS = 6
 FEATURE_LOOKBACK = 48
 MIN_TRAINING_SAMPLES = 40
 MAX_NEIGHBOURS = 35
@@ -101,8 +101,8 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, An
     if current is None:
         return {"ready": False, "reason": "insufficient_features", "bars_available": len(bars)}
     samples = build_samples(bars, cost_bps)
-    cutoff = bars[-1].time - timedelta(hours=HORIZON_BARS)
-    training = [s for s in samples if s.time + timedelta(hours=HORIZON_BARS) <= bars[-1].time]
+    maturity = timedelta(minutes=TIMEFRAME_MINUTES * HORIZON_BARS)
+    training = [s for s in samples if s.time + maturity <= bars[-1].time]
     if len(training) < MIN_TRAINING_SAMPLES:
         return {"ready": False, "reason": "insufficient_matured_labels", "bars_available": len(bars),
                 "training_samples": len(training)}
@@ -165,7 +165,7 @@ def _fetch_bars(db: SupabaseRest, pair: str, limit: int = 720) -> list[Bar]:
 
 def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None:
     latest = _dt(result["latest_bar"])
-    decision_time = latest + timedelta(hours=1)
+    decision_time = latest + timedelta(minutes=TIMEFRAME_MINUTES)
     probs = (result["probability_long"], result["probability_short"], result["probability_wait"])
     action = result["action"]
     thesis = (f"Empirical analogue model: {action}; estimated 24h net-of-cost direction "
@@ -180,7 +180,7 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "median_down_return": result["median_down_return"],
     }
     row = {
-        "symbol": pair.split("/")[0], "timeframe": "1h",
+        "symbol": pair.split("/")[0], "timeframe": "4h",
         "decision_time": decision_time.isoformat(), "bar_open_time": latest.isoformat(),
         "action": action, "confidence": max(probs),
         "probability_long": probs[0], "probability_short": probs[1],
