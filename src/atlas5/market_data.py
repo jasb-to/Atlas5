@@ -194,7 +194,7 @@ class SupabaseRest:
 def run_ingestion() -> dict[str, int]:
     url = os.environ.get("SUPABASE_URL", "")
     key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,VIRTUAL/USD,ZEC/USD,DOGE/USD,LINK/USD"
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,HYPE/USD,NEAR/USD,DOGE/USD,LINK/USD"
     pairs = [x.strip() for x in pairs_raw.split(",") if x.strip()]
     intervals_raw = os.getenv("ATLAS5_INTERVALS") or "60,240,1440"
     intervals = [int(x.strip()) for x in intervals_raw.split(",") if x.strip()]
