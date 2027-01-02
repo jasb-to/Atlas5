@@ -87,6 +87,42 @@ def opportunity_features(bars: list[HourBar], end: int) -> tuple[float, ...] | N
     )
 
 
+def classify_forward_opportunity(
+    bars: list[HourBar], index: int, cost_bps: float = COST_BPS_DEFAULT
+) -> dict[str, Any] | None:
+    """Classify the next 12 consecutive hours using the evaluator's barrier definition."""
+    if index + HORIZON >= len(bars):
+        return None
+    path = bars[index + 1:index + HORIZON + 1]
+    if len(path) != HORIZON or not _hourly_contiguous(bars, index, index + HORIZON):
+        return None
+    prior = bars[max(0, index - 24):index + 1]
+    closes = [bar.close for bar in prior]
+    returns = [closes[j] / closes[j - 1] - 1 for j in range(1, len(closes))]
+    realised_vol = statistics.pstdev(returns) if len(returns) > 1 else 0.0
+    threshold = max(0.012, 2 * cost_bps / 10_000,
+                    1.5 * realised_vol * math.sqrt(HORIZON))
+    start_price = bars[index].close
+    up_excursion = max(bar.high for bar in path) / start_price - 1
+    down_excursion = 1 - min(bar.low for bar in path) / start_price
+    if up_excursion >= threshold and up_excursion >= down_excursion * 1.2:
+        direction = "LONG"
+    elif down_excursion >= threshold and down_excursion >= up_excursion * 1.2:
+        direction = "SHORT"
+    else:
+        direction = "NONE"
+    close_return = path[-1].close / start_price - 1
+    return {
+        "direction": direction,
+        "label": {"LONG": "up", "SHORT": "down", "NONE": "flat"}[direction],
+        "threshold": threshold,
+        "up_excursion": up_excursion,
+        "down_excursion": down_excursion,
+        "excursion": max(up_excursion, down_excursion),
+        "outcome": close_return,
+    }
+
+
 def build_opportunity_samples(
     bars: list[HourBar], cost_bps: float = COST_BPS_DEFAULT
 ) -> list[OpportunitySample]:
@@ -99,9 +135,14 @@ def build_opportunity_samples(
         # consecutive hourly intervals; never treat sparse rows as elapsed hours.
         if features is None or not _hourly_contiguous(bars, i, i + HORIZON):
             continue
-        outcome = bars[i + HORIZON].close / bars[i].close - 1
-        label = "up" if outcome > cost else "down" if outcome < -cost else "flat"
-        samples.append(OpportunitySample(bars[i].time, features, outcome, label))
+        opportunity = classify_forward_opportunity(bars, i, cost_bps)
+        if opportunity is None:
+            continue
+        # Classification and evaluation now share the same volatility-adjusted
+        # excursion barrier; the close-to-close return remains the tradability filter.
+        outcome = float(opportunity["outcome"])
+        samples.append(OpportunitySample(bars[i].time, features, outcome,
+                                         str(opportunity["label"])))
     return samples
 
 
