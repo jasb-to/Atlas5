@@ -107,13 +107,19 @@ def classify_forward_opportunity(
     down_excursion = 1 - min(bar.low for bar in path) / start_price
     if up_excursion >= threshold and up_excursion >= down_excursion * 1.2:
         direction = "LONG"
+        hit_hours = next(j + 1 for j, bar in enumerate(path)
+                         if bar.high / start_price - 1 >= threshold)
     elif down_excursion >= threshold and down_excursion >= up_excursion * 1.2:
         direction = "SHORT"
+        hit_hours = next(j + 1 for j, bar in enumerate(path)
+                         if 1 - bar.low / start_price >= threshold)
     else:
         direction = "NONE"
+        hit_hours = None
     close_return = path[-1].close / start_price - 1
     return {
         "direction": direction,
+        "hit_hours": hit_hours,
         "label": {"LONG": "up", "SHORT": "down", "NONE": "flat"}[direction],
         "threshold": threshold,
         "up_excursion": up_excursion,
