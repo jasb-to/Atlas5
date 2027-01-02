@@ -85,6 +85,10 @@ def test_capture_event_detects_significant_forward_move():
     assert event["direction"] == "LONG"
     assert event["hit_hours"] is not None
     assert event["hit_hours"] <= 12
+    from atlas5.early_warning import build_opportunity_samples
+    sample = next(item for item in build_opportunity_samples(data, 60)
+                  if item.time == data[60].time)
+    assert sample.label == "up"
 
 
 def test_capture_event_rejects_gapped_forward_path():
