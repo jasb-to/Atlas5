@@ -1,6 +1,6 @@
-"""Causal meta-learning from completed Atlas5 paper trades only.
+"""Diagnostic attribution from completed Atlas5 paper trades only.
 
-No open or future-dated position can influence the weights used for a decision.
+This proxy is not used to alter inference weights until counterfactual expert attribution is validated.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def derive_paper_expert_weights(
     as_of: str | datetime,
     min_closed_trades: int = 30,
 ) -> dict[str, Any]:
-    """Learn regime-specific expert weights from prior, completed paper outcomes."""
+    """Report prior closed-trade attribution diagnostics without changing weights."""
     cutoff = _timestamp(as_of)
     decision_by_id = {str(row.get("id")): row for row in decisions}
     scores: dict[str, list[float]] = {name: [] for name in EXPERTS}
