@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: atlas5-quantitative-analysis
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   analyse:
