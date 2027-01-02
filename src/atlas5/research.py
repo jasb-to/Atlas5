@@ -149,6 +149,37 @@ def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, .
     return math.sqrt(sum(((x - y) / s) ** 2 for x, y, s in zip(a, b, scales)))
 
 
+EXPERT_FEATURES = {
+    "trend": (2, 3, 4, 8, 9, 10),
+    "momentum": (0, 1, 2, 3, 5, 7),
+    "mean_reversion": (0, 4, 10, 11, 12, 13),
+}
+
+
+def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
+                        cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
+    """Shared inference path for live decisions and chronological evaluation."""
+    experts = {name: _expert_prediction(current, training, indices, cost_bps)
+               for name, indices in EXPERT_FEATURES.items()}
+    names = tuple(experts)
+    probabilities = {
+        "up": statistics.fmean(experts[name]["probability_long"] for name in names),
+        "down": statistics.fmean(experts[name]["probability_short"] for name in names),
+        "flat": statistics.fmean(experts[name]["probability_wait"] for name in names),
+    }
+    expected = statistics.fmean(experts[name]["expected_return"] for name in names)
+    long_votes = sum(experts[name]["action"] == "LONG" for name in names)
+    short_votes = sum(experts[name]["action"] == "SHORT" for name in names)
+    action = "WAIT"
+    if expected > cost_bps / 10_000 and probabilities["up"] > probabilities["down"] and probabilities["up"] >= 0.48 and long_votes >= 2:
+        action = "LONG"
+    elif expected < -(cost_bps / 10_000) and probabilities["down"] > probabilities["up"] and probabilities["down"] >= 0.48 and short_votes >= 2:
+        action = "SHORT"
+    return {"experts": experts, "probabilities": probabilities, "expected_return": expected,
+            "long_votes": long_votes, "short_votes": short_votes,
+            "expert_agreement": ensemble["expert_agreement"], "action": action}
+
+
 def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
     """Regime-aware three-expert ensemble using only fully matured historical labels."""
     if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
@@ -163,28 +194,13 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, An
         return {"ready": False, "reason": "insufficient_matured_labels",
                 "bars_available": len(bars), "training_samples": len(training)}
 
-    # Distinct feature views prevent one indicator family dominating every vote.
-    expert_indices = {
-        "trend": (2, 3, 4, 8, 9, 10),
-        "momentum": (0, 1, 2, 3, 5, 7),
-        "mean_reversion": (0, 4, 10, 11, 12, 13),
-    }
-    experts = {name: _expert_prediction(current, training, indices, cost_bps)
-               for name, indices in expert_indices.items()}
-    names = tuple(experts)
-    probs = {
-        "up": statistics.fmean(experts[name]["probability_long"] for name in names),
-        "down": statistics.fmean(experts[name]["probability_short"] for name in names),
-        "flat": statistics.fmean(experts[name]["probability_wait"] for name in names),
-    }
-    expected = statistics.fmean(experts[name]["expected_return"] for name in names)
-    long_votes = sum(experts[name]["action"] == "LONG" for name in names)
-    short_votes = sum(experts[name]["action"] == "SHORT" for name in names)
-    action = "WAIT"
-    if expected > cost_bps / 10_000 and probs["up"] > probs["down"] and probs["up"] >= 0.48 and long_votes >= 2:
-        action = "LONG"
-    elif expected < -(cost_bps / 10_000) and probs["down"] > probs["up"] and probs["down"] >= 0.48 and short_votes >= 2:
-        action = "SHORT"
+    ensemble = ensemble_prediction(current, training, cost_bps)
+    experts = ensemble["experts"]
+    probs = ensemble["probabilities"]
+    expected = ensemble["expected_return"]
+    long_votes = ensemble["long_votes"]
+    short_votes = ensemble["short_votes"]
+    action = ensemble["action"]
 
     ema_spread = current[9]
     volatility_regime = "EXPANDING" if current[7] > 1.25 else ("CONTRACTING" if current[7] < 0.80 else "NORMAL")
