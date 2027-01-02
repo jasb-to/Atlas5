@@ -4,7 +4,7 @@ Runs on closed Kraken 4H candles only. This module never places exchange orders.
 """
 from __future__ import annotations
 import json, os, urllib.parse, urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from atlas5.research import Bar, _dt
 from atlas5.trade_engine import manage_open_trade
@@ -76,6 +76,12 @@ def run_paper()->dict[str,Any]:
         bars=_bars(db,symbol)
         if len(bars)<20: summary["skipped"][symbol]="insufficient_closed_candles"; continue
         latest=bars[-1]; bar_time=latest.time.isoformat()
+        # Kraken can omit zero-trade intervals. Never open or manage a paper
+        # position from a candle that is too old to represent the current market.
+        candle_close_time = latest.time + timedelta(hours=4)
+        if datetime.now(timezone.utc) - candle_close_time > timedelta(hours=6):
+            summary["skipped"][symbol]="stale_4h_data"
+            continue
         opened=db.rows("atlas5_paper_positions",{"symbol":f"eq.{symbol}","status":"in.(OPEN,PARTIAL)",
           "select":"*","order":"opened_at.desc","limit":"1"})
         if opened:
