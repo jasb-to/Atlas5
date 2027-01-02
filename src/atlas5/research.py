@@ -171,7 +171,9 @@ def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
                         cost_bps: float = DEFAULT_COST_BPS,
                         expert_weights: dict[str, float] | None = None) -> dict[str, Any]:
     """Shared inference path; optional weights are supplied only by a causal evaluator."""
-    experts = {name: _expert_prediction(current, training, indices, cost_bps)
+    experts = {name: _expert_prediction(current, training,
+                                        tuple(index for index in indices if index < len(current)),
+                                        cost_bps)
                for name, indices in EXPERT_FEATURES.items()}
     names = tuple(experts)
     raw = {name: max(0.0, float((expert_weights or {}).get(name, 1.0))) for name in names}
