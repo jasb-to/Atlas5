@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from atlas5.market_data import run_ingestion
+from atlas5.market_data import audit_market_data, run_ingestion
 from atlas5.research import run_analysis
 from atlas5.outcomes import run_evaluation
 from atlas5.history_import import run_archive_import
@@ -15,7 +15,7 @@ from atlas5.capture_evaluation import run_capture_evaluation
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="atlas5")
-    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "paper", "early-warning", "capture-evaluate", "telegram-test", "import-history"])
+    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "paper", "early-warning", "capture-evaluate", "telegram-test", "import-history", "audit"])
     parser.add_argument("--archive", help="Path to a combined Kraken OHLCVT ZIP archive")
     args = parser.parse_args()
     if args.command == "ingest":
