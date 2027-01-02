@@ -29,3 +29,6 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert adaptive["predictions"] == result["out_of_sample_predictions"]
     assert abs(sum(adaptive["mean_expert_weights"].values()) - 1.0) < 0.01
     assert "live inference remains equal-weighted" in adaptive["note"]
+    assert adaptive["trades"] <= adaptive["predictions"]
+    assert adaptive["average_net_return_per_prediction"] is not None
+    assert adaptive["equal_weight_baseline_average_net_return_per_prediction"] is not None
