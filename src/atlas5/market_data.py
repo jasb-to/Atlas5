@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 KRAKEN_OHLC_URL = "https://api.kraken.com/0/public/OHLC"
@@ -208,6 +208,92 @@ class SupabaseRest:
                      urllib.parse.quote(candle_cutoff, safe=":-.TZ"))
         self.request("ingestion_runs", "DELETE", query="started_at=lt." +
                      urllib.parse.quote(run_cutoff, safe=":-.TZ"))
+
+
+def audit_market_data() -> dict[str, Any]:
+    """Audit recent closed candles for the configured universe and all tracked intervals.
+
+    Kraken omits zero-trade intervals, so gaps are reported but are not treated
+    as feed failures. Research code separately refuses to bridge those gaps.
+    """
+    url = os.environ.get("SUPABASE_URL", "")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,HYPE/USD,NEAR/USD,DOGE/USD,LINK/USD"
+    pairs = [value.strip() for value in pairs_raw.split(",") if value.strip()]
+    intervals_raw = os.getenv("ATLAS5_INTERVALS") or "60,240,1440"
+    intervals = [int(value.strip()) for value in intervals_raw.split(",") if value.strip()]
+    if not pairs or not intervals or any(value not in KRAKEN_INTERVALS for value in intervals):
+        raise DataError("Market-data audit requires valid configured pairs and Kraken intervals")
+
+    db = SupabaseRest(url, key)
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=30)).isoformat()
+    rows_by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+
+    def fetch_recent(pair: str, interval: int) -> list[dict[str, Any]]:
+        return db.read_rows("market_candles", {
+            "venue": "eq.kraken", "pair": f"eq.{pair}",
+            "interval_minutes": f"eq.{interval}",
+            "select": "open_time,trade_count",
+            "open_time": f"gte.{cutoff}",
+            "order": "open_time.asc", "limit": "1000",
+        })
+
+    for pair in pairs:
+        for interval in intervals:
+            rows_by_key[(pair, interval)] = fetch_recent(pair, interval)
+
+    btc_rows = rows_by_key.get(("XBT/USD", 240), [])
+    btc_times = {datetime.fromisoformat(row["open_time"].replace("Z", "+00:00")).astimezone(timezone.utc)
+                 for row in btc_rows}
+    reports: dict[str, Any] = {}
+    failures: list[str] = []
+    grace_hours = {60: 2.0, 240: 6.0, 1440: 30.0}
+
+    for (pair, interval), rows in rows_by_key.items():
+        interval_delta = timedelta(minutes=interval)
+        times = [datetime.fromisoformat(row["open_time"].replace("Z", "+00:00")).astimezone(timezone.utc)
+                 for row in rows]
+        gaps = [times[index] - times[index - 1] for index in range(1, len(times))
+                if times[index] - times[index - 1] > interval_delta]
+        misaligned = [value for value in times
+                      if int(value.timestamp()) % int(interval_delta.total_seconds()) != 0]
+        latest = times[-1] if times else None
+        age_hours = ((now - (latest + interval_delta)).total_seconds() / 3600
+                     if latest is not None else None)
+        stale = latest is None or age_hours is None or age_hours > grace_hours.get(interval, 30.0)
+        btc_aligned = True
+        if interval == 240 and pair != "XBT/USD" and latest is not None:
+            btc_aligned = latest in btc_times
+        if stale:
+            failures.append(f"{pair}/{interval}: missing or stale latest closed candle")
+        if misaligned:
+            failures.append(f"{pair}/{interval}: candle timestamps off interval boundary")
+        if not btc_aligned:
+            failures.append(f"{pair}/{interval}: latest candle has no exact BTC timestamp match")
+        reports[f"{pair}/{interval}"] = {
+            "candles_30d": len(times),
+            "gaps_over_interval": len(gaps),
+            "largest_gap_hours": round(max((gap.total_seconds() / 3600 for gap in gaps), default=0.0), 2),
+            "latest_open_time": latest.isoformat() if latest else None,
+            "latest_closed_age_hours": round(age_hours, 2) if age_hours is not None else None,
+            "stale": stale,
+            "misaligned_candles": len(misaligned),
+            "btc_timestamp_aligned": btc_aligned if interval == 240 else None,
+        }
+
+    result = {
+        "status": "failed" if failures else "success",
+        "lookback_days": 30,
+        "pairs": pairs,
+        "intervals_minutes": intervals,
+        "checks": reports,
+        "failures": failures,
+        "gap_policy": "reported_only_kraken_omits_zero_trade_intervals; model_windows_must_be_contiguous",
+    }
+    if failures:
+        raise DataError(json.dumps(result, sort_keys=True))
+    return result
 
 
 def run_ingestion() -> dict[str, int]:
