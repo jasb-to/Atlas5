@@ -472,7 +472,7 @@ def run_analysis() -> dict[str, Any]:
             else:
                 result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
             result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24, btc_bars=btc_context)
-            result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48)
+            result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48, btc_bars=btc_context)
             gate = trade_quality_gate(
                 result["trade_backtest"],
                 min_trades=int(os.getenv("ATLAS5_MIN_WALK_FORWARD_TRADES") or "30"),
