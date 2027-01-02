@@ -69,9 +69,10 @@ def build_trade_plan(bars: Sequence[Any], side: str, cost_bps: float = 60.0,
         return {"ready": False, "reason": "insufficient_features"}
     # Only historical states whose full forward path is already visible are eligible.
     candidates = []
-    for index in range(47, len(bars) - horizon_bars):
+    from atlas5.research import _series_contiguous
+    for index in range(99, len(bars) - horizon_bars):
         features = _features(bars, index)
-        if features is not None:
+        if features is not None and _series_contiguous(list(bars), index, index + horizon_bars):
             candidates.append((index, features))
     if len(candidates) < min_analogue_count:
         return {"ready": False, "reason": "insufficient_matured_analogues"}
@@ -173,6 +174,10 @@ def manage_open_trade(bars: Sequence[Any], side: str, entry: float, stop: float,
     """Reassess a paper position after each closed candle; never widens its stop."""
     if side not in {"LONG", "SHORT"} or len(bars) < 20:
         return {"action": "WAIT", "reason": "insufficient_management_history"}
+    from atlas5.research import _series_contiguous
+    recent_window = list(bars[-20:])
+    if not _series_contiguous(recent_window, 0, len(recent_window) - 1):
+        return {"action": "WAIT", "reason": "gapped_management_history"}
     last = bars[-1]
     closes = [bar.close for bar in bars]
     # Use only candles before the current one to calculate the stop tested
@@ -255,6 +260,10 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
     """Simulate a next-candle entry and adaptive exits using only closed OHLC bars."""
     if not future or not plan.get("ready"):
         return {"filled": False, "reason": "missing_future_or_plan"}
+    from atlas5.research import _series_contiguous
+    combined = list(history) + list(future)
+    if not history or not _series_contiguous(combined, len(history) - 1, len(combined) - 1):
+        return {"filled": False, "reason": "gapped_future_path"}
     side = plan["side"]
     reference = float(plan["entry"])
     fill = float(future[0].open)
