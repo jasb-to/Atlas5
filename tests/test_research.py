@@ -107,6 +107,35 @@ def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     assert forecast["training_samples"] == len(samples)
 
 
+def test_4h_features_and_labels_reject_missing_intervals():
+    from atlas5.research import _features
+
+    data = synthetic_bars(300)
+    broken = list(data)
+    item = broken[150]
+    broken[150] = Bar(item.time + timedelta(hours=8), item.open,
+                      item.high, item.low, item.close, item.volume)
+
+    # A gap inside the rolling feature window invalidates the feature vector.
+    assert _features(broken, 200) is None
+    # A gap inside the six-candle forward outcome invalidates that sample.
+    samples = build_samples(broken)
+    assert all(sample.time != broken[144].time for sample in samples)
+    assert all(sample.time != broken[150].time for sample in samples)
+
+
+def test_btc_context_rejects_gapped_btc_feature_window():
+    from atlas5.research import _features
+
+    alt = synthetic_bars(300)
+    btc = synthetic_bars(300)
+    broken_btc = list(btc)
+    item = broken_btc[150]
+    broken_btc[150] = Bar(item.time + timedelta(hours=8), item.open,
+                          item.high, item.low, item.close, item.volume)
+    assert _features(alt, 200, broken_btc) is None
+
+
 def test_feature_lookback_optimisation_preserves_full_history_values():
     from atlas5.research import _features
     bars = synthetic_bars(260)
