@@ -164,9 +164,11 @@ def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, .
 
 
 EXPERT_FEATURES = {
-    "trend": (2, 3, 4, 8, 9, 10),
-    "momentum": (0, 1, 2, 3, 5, 7),
-    "mean_reversion": (0, 4, 10, 11, 12, 13),
+    # BTC context is added only for altcoin samples; index filtering below keeps
+    # the same experts compatible with the original 14-feature BTC model.
+    "trend": (2, 3, 4, 8, 9, 10, 17),
+    "momentum": (0, 1, 2, 3, 5, 7, 14, 15),
+    "mean_reversion": (0, 4, 10, 11, 12, 13, 16),
 }
 
 
