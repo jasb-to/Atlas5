@@ -13,9 +13,10 @@ from atlas5.research import (
 )
 
 def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
-                          stride_bars: int = HORIZON_BARS) -> dict[str, Any]:
+                          stride_bars: int = HORIZON_BARS,
+                          btc_bars: list[Bar] | None = None) -> dict[str, Any]:
     """Evaluate the exact three-expert ensemble with purged chronological labels."""
-    from atlas5.research import _features, ensemble_prediction
+    from atlas5.research import ensemble_prediction
     samples = build_samples(bars, cost_bps, btc_bars)
     maturity = timedelta(minutes=TIMEFRAME_MINUTES * HORIZON_BARS)
     cost = cost_bps / 10_000
