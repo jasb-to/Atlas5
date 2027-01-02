@@ -78,6 +78,10 @@ opportunity windows, not the percentage of distinct trend episodes captured.
     event_count = detected_events = missed_events = 0
     hours_to_hit: list[int] = []
     remaining_moves: list[float] = []
+    baseline_counts = {
+        name: {"warnings": 0, "correct": 0, "false": 0, "detected_events": 0}
+        for name in ("momentum_6h_sign", "momentum_12h_sign", "ema8_21_sign")
+    }
     scored = 0
     for index in range(start, len(bars) - HORIZON, stride):
         current = opportunity_features(bars, index)
@@ -93,6 +97,14 @@ opportunity windows, not the percentage of distinct trend episodes captured.
         if len(training) < MIN_SAMPLES:
             continue
         warning = _predict(current, training, cost_bps)
+        # Simple, untrained direction baselines on the exact same windows.
+        # These intentionally have no abstention filter: they reveal whether
+        # the analogue model adds useful precision without hiding missed moves.
+        baselines = {
+            "momentum_6h_sign": "LONG" if current[2] > 0 else ("SHORT" if current[2] < 0 else "NONE"),
+            "momentum_12h_sign": "LONG" if current[3] > 0 else ("SHORT" if current[3] < 0 else "NONE"),
+            "ema8_21_sign": "LONG" if current[6] > 0 else ("SHORT" if current[6] < 0 else "NONE"),
+        }
         scored += 1
         if event["direction"] != "NONE":
             event_count += 1
@@ -108,6 +120,17 @@ opportunity windows, not the percentage of distinct trend episodes captured.
                 correct_warnings += 1
             else:
                 false_warnings += 1
+        for name, direction in baselines.items():
+            if direction == "NONE":
+                continue
+            counts = baseline_counts[name]
+            counts["warnings"] += 1
+            if direction == event["direction"]:
+                counts["correct"] += 1
+            else:
+                counts["false"] += 1
+            if event["direction"] != "NONE" and direction == event["direction"]:
+                counts["detected_events"] += 1
     if scored == 0:
         return {"ready": False, "reason": "no_valid_walk_forward_windows",
                 "bars": len(bars), "evaluation_start_index": start}
@@ -133,6 +156,16 @@ opportunity windows, not the percentage of distinct trend episodes captured.
         "opportunity_window_recall": round(detected_events / event_count, 4) if event_count else None,
         "average_hours_to_threshold_hit": round(statistics.fmean(hours_to_hit), 2) if hours_to_hit else None,
         "average_forward_excursion_after_warning": round(statistics.fmean(remaining_moves), 6) if remaining_moves else None,
+        "baseline_comparison": {
+            name: {
+                "warnings": counts["warnings"],
+                "warning_precision": round(counts["correct"] / counts["warnings"], 4) if counts["warnings"] else None,
+                "false_warning_rate": round(counts["false"] / counts["warnings"], 4) if counts["warnings"] else None,
+                "opportunity_window_recall": round(counts["detected_events"] / event_count, 4) if event_count else None,
+                "policy": "unfiltered_direction_sign; diagnostic_only",
+            }
+            for name, counts in baseline_counts.items()
+        },
         "cost_bps_round_trip": cost_bps,
     }
 
