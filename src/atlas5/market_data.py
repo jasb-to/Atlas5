@@ -158,6 +158,25 @@ class SupabaseRest:
         except (urllib.error.URLError, TimeoutError) as exc:
             raise DataError(f"Supabase request failed: {exc}") from exc
 
+    def read_rows(self, table: str, filters: dict[str, str]) -> list[dict[str, Any]]:
+        """Read a bounded PostgREST result set for research-only learning."""
+        query = urllib.parse.urlencode(filters, doseq=True)
+        url = f"{self.base}/{table}?{query}"
+        request = urllib.request.Request(url, headers={
+            "apikey": self.key, "Authorization": f"Bearer {self.key}",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                rows = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1000]
+            raise DataError(f"Supabase GET {table} failed ({exc.code}): {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise DataError(f"Supabase GET {table} failed: {exc}") from exc
+        if not isinstance(rows, list):
+            raise DataError(f"Unexpected Supabase row response from {table}")
+        return rows
+
     def upsert_candles(self, candles: Iterable[Candle]) -> int:
         rows = [c.as_row() for c in candles]
         for start in range(0, len(rows), 500):
