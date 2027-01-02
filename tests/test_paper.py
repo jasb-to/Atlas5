@@ -177,7 +177,7 @@ def test_paper_entry_fills_at_next_candle_open_and_records_unique_position(monke
         def __init__(self): self.inserted = []
         def rows(self, table, filters):
             if table == "atlas5_paper_positions": return []
-            if table == "atlas5_decisions": return [decision]
+            if table == "atlas5_decisions" and filters.get("symbol") == "eq.BTC": return [decision]
             return []
         def insert(self, table, body):
             self.inserted.append((table, body))
