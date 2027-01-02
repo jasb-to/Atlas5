@@ -107,7 +107,7 @@ def test_paper_partial_exit_books_only_remaining_fraction_and_costs(monkeypatch)
     class FakeStore:
         def __init__(self): self.patches = []
         def rows(self, table, filters):
-            if table == "atlas5_paper_positions": return [position]
+            if table == "atlas5_paper_positions" and filters.get("symbol") == "eq.BTC": return [position]
             return []
         def patch(self, table, filters, body): self.patches.append(body)
     db = FakeStore()
@@ -142,7 +142,7 @@ def test_paper_reversal_closes_position_and_books_remaining_fraction(monkeypatch
     class FakeStore:
         def __init__(self): self.patches = []
         def rows(self, table, filters):
-            if table == "atlas5_paper_positions": return [position]
+            if table == "atlas5_paper_positions" and filters.get("symbol") == "eq.BTC": return [position]
             return []
         def patch(self, table, filters, body): self.patches.append(body)
     db = FakeStore()
