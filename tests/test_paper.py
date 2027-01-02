@@ -160,3 +160,69 @@ def test_paper_reversal_closes_position_and_books_remaining_fraction(monkeypatch
     assert update["remaining_fraction"] == 0
     assert update["unrealised_net_return"] == 0
     assert abs(update["realised_net_return"] - (0.012 + expected_leg)) < 1e-9
+
+
+
+def test_paper_entry_fills_at_next_candle_open_and_records_unique_position(monkeypatch):
+    from atlas5 import paper
+
+    bars = _paper_test_bars()
+    decision_time = bars[-1].time.isoformat()
+    decision = {"id": 42, "decision_time": decision_time,
+        "action": "LONG", "model_revision": "test-v1",
+        "evidence_for": {"trade_plan": {"ready": True, "entry": 100.0,
+            "stop": 98.0, "target1": 104.0, "target2": 106.0, "atr": 2.0}},
+        "proposed_entry": 100.0}
+    class FakeStore:
+        def __init__(self): self.inserted = []
+        def rows(self, table, filters):
+            if table == "atlas5_paper_positions": return []
+            if table == "atlas5_decisions": return [decision]
+            return []
+        def insert(self, table, body):
+            self.inserted.append((table, body))
+            return [{"id": "p1", **body}]
+    db = FakeStore()
+    monkeypatch.setattr(paper, "Store", lambda: db)
+    monkeypatch.setattr(paper, "_bars", lambda db, symbol: bars)
+    events = []
+    monkeypatch.setattr(paper, "_event", lambda *a, **k: events.append(a))
+
+    result = paper.run_paper()
+    positions = [body for table, body in db.inserted if table == "atlas5_paper_positions"]
+    assert result["opened"] == 1
+    assert len(positions) == 1
+    assert positions[0]["entry_price"] == bars[-1].open
+    assert positions[0]["opened_at"] == decision_time
+    assert positions[0]["position_key"] == "BTC:4h:" + decision_time + ":test-v1"
+    assert positions[0]["state"]["fill_assumption"] == "first_subsequent_4h_open"
+    assert len(events) == 1
+
+
+def test_paper_rejects_entry_after_adverse_gap_exceeds_quarter_atr(monkeypatch):
+    from atlas5 import paper
+    from atlas5.research import Bar
+
+    bars = _paper_test_bars()
+    last = bars[-1]
+    bars[-1] = Bar(last.time, 101.0, 103.0, 100.0, 102.0, 1000)
+    decision = {"id": 42, "decision_time": bars[-1].time.isoformat(),
+        "action": "LONG", "model_revision": "test-v1",
+        "evidence_for": {"trade_plan": {"ready": True, "entry": 100.0,
+            "stop": 98.0, "target1": 104.0, "target2": None, "atr": 2.0}},
+        "proposed_entry": 100.0}
+    class FakeStore:
+        def __init__(self): self.inserts = []
+        def rows(self, table, filters):
+            if table == "atlas5_paper_positions": return []
+            if table == "atlas5_decisions": return [decision]
+            return []
+        def insert(self, table, body): self.inserts.append((table, body)); return []
+    db = FakeStore()
+    monkeypatch.setattr(paper, "Store", lambda: db)
+    monkeypatch.setattr(paper, "_bars", lambda db, symbol: bars)
+
+    result = paper.run_paper()
+    assert result["opened"] == 0
+    assert result["skipped"]["BTC"] == "entry_gap_exceeded"
+    assert not any(table == "atlas5_paper_positions" for table, _ in db.inserts)
