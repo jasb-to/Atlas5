@@ -111,5 +111,7 @@ def test_feature_lookback_optimisation_preserves_full_history_values():
     from atlas5.research import _features
     bars = synthetic_bars(260)
     btc = synthetic_bars(260)
-    assert _features(bars, 200) == _features(bars[-100:], 99)
-    assert _features(bars, 200, btc) == _features(bars[-100:], 99, btc[-100:])
+    window = bars[101:201]
+    btc_window = btc[101:201]
+    assert _features(bars, 200) == _features(window, 99)
+    assert _features(bars, 200, btc) == _features(window, 99, btc_window)
