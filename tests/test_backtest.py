@@ -24,3 +24,8 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert isinstance(result["expert_oos_by_regime"], dict)
     assert all(set(experts) == {"trend", "momentum", "mean_reversion"}
                for experts in result["expert_oos_by_regime"].values())
+    adaptive = result["adaptive_meta_layer"]
+    assert adaptive["method"] == "prior_regime_oos_shrunk_expert_weights_v1"
+    assert adaptive["predictions"] == result["out_of_sample_predictions"]
+    assert abs(sum(adaptive["mean_expert_weights"].values()) - 1.0) < 0.01
+    assert "live inference remains equal-weighted" in adaptive["note"]
