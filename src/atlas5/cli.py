@@ -32,6 +32,8 @@ def main() -> None:
         result = run_capture_evaluation()
     elif args.command == "telegram-test":
         result = run_telegram_test()
+    elif args.command == "audit":
+        result = audit_market_data()
     else:
         if not args.archive:
             parser.error("import-history requires --archive")
