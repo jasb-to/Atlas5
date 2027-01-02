@@ -21,3 +21,6 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert result["model_type"] == "regime_aware_three_expert_ensemble"
     assert set(result["expert_oos"]) == {"trend", "momentum", "mean_reversion"}
     assert all(item["trades"] >= 0 for item in result["expert_oos"].values())
+    assert isinstance(result["expert_oos_by_regime"], dict)
+    assert all(set(experts) == {"trend", "momentum", "mean_reversion"}
+               for experts in result["expert_oos_by_regime"].values())
