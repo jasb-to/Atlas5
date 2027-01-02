@@ -2,6 +2,11 @@ name: Atlas5 historical opportunity capture
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/atlas5/capture_evaluation.py"
+      - ".github/workflows/opportunity-capture.yml"
 
 permissions:
   contents: read
