@@ -423,6 +423,24 @@ def trade_quality_gate(backtest: dict[str, Any], min_trades: int = 30,
             "maximum_drawdown": max_drawdown}
 
 
+def _freshness_status(bars: list[Bar], now: datetime | None = None) -> dict[str, Any] | None:
+    """Reject missing or stale 4H candles before producing a market decision."""
+    if not bars:
+        return {"ready": False, "status": "NO_CANDLES", "bars_available": 0}
+    current_time = now or datetime.now(timezone.utc)
+    latest_close = bars[-1].time + timedelta(minutes=TIMEFRAME_MINUTES)
+    age = current_time - latest_close
+    if age > timedelta(hours=6):
+        return {
+            "ready": False,
+            "status": "STALE_4H_DATA",
+            "latest_closed_4h_bar": bars[-1].time.isoformat(),
+            "data_age_minutes": round(age.total_seconds() / 60),
+            "bars_available": len(bars),
+        }
+    return None
+
+
 def run_analysis() -> dict[str, Any]:
     from atlas5.backtest import walk_forward_backtest
     db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
@@ -434,6 +452,7 @@ def run_analysis() -> dict[str, Any]:
     from atlas5.trade_engine import build_trade_plan, walk_forward_trade_backtest
     # Load BTC once; altcoin context is aligned by exact closed-candle timestamp.
     context_bars = _fetch_bars(db, "XBT/USD", max_bars)
+    btc_freshness = _freshness_status(context_bars)
     # Learn only from closed positions produced by this model revision. The
     # current decision's cutoff is its next-candle decision time.
     closed_positions = db.read_rows("atlas5_paper_positions", {
@@ -448,7 +467,16 @@ def run_analysis() -> dict[str, Any]:
     }) if decision_ids else []
     for pair in pairs:
         bars = _fetch_bars(db, pair, max_bars)
-        btc_context = context_bars if pair.split("/")[0] != "XBT" else None
+        freshness = _freshness_status(bars)
+        if freshness:
+            output[pair] = freshness
+            continue
+        is_btc = pair.split("/")[0] == "XBT"
+        if not is_btc and btc_freshness:
+            output[pair] = {"ready": False, "status": "STALE_BTC_CONTEXT",
+                            "btc_context_status": btc_freshness["status"]}
+            continue
+        btc_context = context_bars if not is_btc else None
         current_features = _features(bars, len(bars) - 1, btc_context) if bars else None
         if current_features is not None:
             trend = "BULLISH" if current_features[9] > 0.002 else ("BEARISH" if current_features[9] < -0.002 else "RANGE")
