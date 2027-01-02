@@ -1,0 +1,50 @@
+from datetime import datetime, timedelta, timezone
+import math
+
+from atlas5.early_warning import (
+    HourBar, assess_early_opportunity, build_opportunity_samples,
+    opportunity_features,
+)
+
+
+def bars(count=260):
+    result = []
+    price = 100.0
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i in range(count):
+        price *= 1 + 0.0015 * math.sin(i / 4) + 0.0004 * math.cos(i / 11)
+        result.append(HourBar(start + timedelta(hours=i), price * .999,
+                              price * 1.003, price * .997, price,
+                              1000 + 100 * math.sin(i / 5) ** 2))
+    return result
+
+
+def test_1h_features_are_causal():
+    data = bars()
+    original = opportunity_features(data, 100)
+    changed = list(data)
+    changed[101] = HourBar(changed[101].time, 1, 1, 1, 1, 1)
+    assert opportunity_features(changed, 100) == original
+
+
+def test_labels_require_complete_forward_horizon():
+    data = bars()
+    samples = build_opportunity_samples(data)
+    assert samples[0].time == data[47].time
+    assert samples[-1].time == data[-13].time
+
+
+def test_early_warning_is_advisory_not_execution():
+    result = assess_early_opportunity(bars())
+    assert result["ready"] is True
+    assert result["direction"] in {"LONG", "SHORT", "NONE"}
+    assert result["advisory_only"] is True
+    assert result["execution_allowed"] is False
+    assert 0 <= result["probability_long"] <= 1
+    assert 0 <= result["probability_short"] <= 1
+
+
+def test_insufficient_history_does_not_emit_warning():
+    result = assess_early_opportunity(bars(30))
+    assert result["ready"] is False
+    assert result["status"] == "INSUFFICIENT_HISTORY"
