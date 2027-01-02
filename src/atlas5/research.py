@@ -157,27 +157,33 @@ EXPERT_FEATURES = {
 
 
 def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
-                        cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
-    """Shared inference path for live decisions and chronological evaluation."""
+                        cost_bps: float = DEFAULT_COST_BPS,
+                        expert_weights: dict[str, float] | None = None) -> dict[str, Any]:
+    """Shared inference path; optional weights are supplied only by a causal evaluator."""
     experts = {name: _expert_prediction(current, training, indices, cost_bps)
                for name, indices in EXPERT_FEATURES.items()}
     names = tuple(experts)
+    raw = {name: max(0.0, float((expert_weights or {}).get(name, 1.0))) for name in names}
+    weight_total = sum(raw.values())
+    weights = {name: (raw[name] / weight_total if weight_total else 1.0 / len(names))
+               for name in names}
     probabilities = {
-        "up": statistics.fmean(experts[name]["probability_long"] for name in names),
-        "down": statistics.fmean(experts[name]["probability_short"] for name in names),
-        "flat": statistics.fmean(experts[name]["probability_wait"] for name in names),
+        "up": sum(weights[name] * experts[name]["probability_long"] for name in names),
+        "down": sum(weights[name] * experts[name]["probability_short"] for name in names),
+        "flat": sum(weights[name] * experts[name]["probability_wait"] for name in names),
     }
-    expected = statistics.fmean(experts[name]["expected_return"] for name in names)
-    long_votes = sum(experts[name]["action"] == "LONG" for name in names)
-    short_votes = sum(experts[name]["action"] == "SHORT" for name in names)
+    expected = sum(weights[name] * experts[name]["expected_return"] for name in names)
+    long_votes = sum(weights[name] for name in names if experts[name]["action"] == "LONG")
+    short_votes = sum(weights[name] for name in names if experts[name]["action"] == "SHORT")
     action = "WAIT"
-    if expected > cost_bps / 10_000 and probabilities["up"] > probabilities["down"] and probabilities["up"] >= 0.48 and long_votes >= 2:
+    if expected > cost_bps / 10_000 and probabilities["up"] > probabilities["down"] and probabilities["up"] >= 0.48 and long_votes >= 0.60:
         action = "LONG"
-    elif expected < -(cost_bps / 10_000) and probabilities["down"] > probabilities["up"] and probabilities["down"] >= 0.48 and short_votes >= 2:
+    elif expected < -(cost_bps / 10_000) and probabilities["down"] > probabilities["up"] and probabilities["down"] >= 0.48 and short_votes >= 0.60:
         action = "SHORT"
     return {"experts": experts, "probabilities": probabilities, "expected_return": expected,
             "long_votes": long_votes, "short_votes": short_votes,
-            "expert_agreement": max(long_votes, short_votes), "action": action}
+            "expert_agreement": max(long_votes, short_votes), "expert_weights": weights,
+            "action": action}
 
 
 def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
