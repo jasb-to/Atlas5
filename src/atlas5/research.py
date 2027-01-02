@@ -143,7 +143,9 @@ def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
     cost = cost_bps / 10_000
     samples: list[Sample] = []
     for i in range(FEATURE_LOOKBACK - 1, len(bars) - HORIZON_BARS):
-        features = _features(bars, i)
+        features = _features(bars, i, btc_bars)
+        if features is None:
+            continue
         entry = bars[i].close
         future = bars[i + HORIZON_BARS].close
         outcome = future / entry - 1
@@ -200,14 +202,15 @@ def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
             "action": action}
 
 
-def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,\n            btc_bars: list[Bar] | None = None) -> dict[str, Any]:
+def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
+            btc_bars: list[Bar] | None = None) -> dict[str, Any]:
     """Regime-aware three-expert ensemble using only fully matured historical labels."""
     if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
         return {"ready": False, "reason": "insufficient_history", "bars_available": len(bars)}
     current = _features(bars, len(bars) - 1, btc_bars)
     if current is None:
         return {"ready": False, "reason": "insufficient_features", "bars_available": len(bars)}
-    samples = build_samples(bars, cost_bps)
+    samples = build_samples(bars, cost_bps, btc_bars)
     maturity = timedelta(minutes=TIMEFRAME_MINUTES * HORIZON_BARS)
     training = [sample for sample in samples if sample.time + maturity <= bars[-1].time]
     if len(training) < MIN_TRAINING_SAMPLES:
@@ -376,9 +379,12 @@ def run_analysis() -> dict[str, Any]:
     max_bars = int(os.getenv("ATLAS5_RESEARCH_MAX_BARS") or "5000")
     output = {}
     from atlas5.trade_engine import build_trade_plan, walk_forward_trade_backtest
+    # Load BTC once; altcoin context is aligned by exact closed-candle timestamp.
+    context_bars = _fetch_bars(db, "XBT/USD", max_bars)
     for pair in pairs:
         bars = _fetch_bars(db, pair, max_bars)
-        result = predict(bars, cost_bps)
+        btc_context = context_bars if pair.split("/")[0] != "XBT" else None
+        result = predict(bars, cost_bps, btc_context)
         if result.get("ready"):
             if result["action"] in {"LONG", "SHORT"}:
                 plan = build_trade_plan(bars, result["action"], cost_bps)
@@ -388,7 +394,7 @@ def run_analysis() -> dict[str, Any]:
                     result["trade_plan_rejection"] = plan.get("reason", "plan_not_valid")
             else:
                 result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
-            result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24, btc_bars=context_bars)
+            result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24, btc_bars=btc_context)
             result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48)
             gate = trade_quality_gate(
                 result["trade_backtest"],
