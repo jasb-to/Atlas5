@@ -180,7 +180,7 @@ def test_partial_ingestion_is_recorded_and_fails_the_workflow(monkeypatch):
     monkeypatch.setattr(
         market_data, "fetch_kraken_ohlc",
         lambda pair, interval: (_ for _ in ()).throw(DataError("temporary feed failure"))
-        if pair == "XBT/USD" and interval == 60 else [],
+        if pair == "XBT/USD" and interval == 60 else [object()],
     )
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
@@ -190,7 +190,7 @@ def test_partial_ingestion_is_recorded_and_fails_the_workflow(monkeypatch):
     with pytest.raises(DataError, match="temporary feed failure"):
         market_data.run_ingestion()
 
-    assert ("run", "partial", 0) in calls
+    assert ("run", "partial", 1) in calls
     assert ("cleanup", 36500, 90) in calls
 
 
