@@ -63,13 +63,22 @@ def _bar_index_at_time(bars: list[Bar], target: datetime) -> int | None:
     return low if low < len(bars) and bars[low].time == target else None
 
 
+def _series_contiguous(bars: list[Bar], start: int, end: int) -> bool:
+    """True only when every adjacent candle spans exactly one 4H interval."""
+    interval = timedelta(minutes=TIMEFRAME_MINUTES)
+    return 0 <= start <= end < len(bars) and all(
+        bars[index].time - bars[index - 1].time == interval
+        for index in range(start + 1, end + 1)
+    )
+
+
 def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> tuple[float, ...] | None:
-    """Causal market-state vector: all inputs are closed candles at or before end."""
-    if end < FEATURE_LOOKBACK - 1:
+    """Causal market-state vector from a fully contiguous closed-candle window."""
+    if end < 99 or not _series_contiguous(bars, end - 99, end):
         return None
     # Every feature below has a maximum 100-candle lookback. Avoid copying
     # the full history for each rolling sample; this preserves values exactly.
-    window = bars[max(0, end - 99):end + 1]
+    window = bars[end - 99:end + 1]
     closes = [b.close for b in window]
     highs = [b.high for b in window[-48:]]
     lows = [b.low for b in window[-48:]]
@@ -189,7 +198,10 @@ def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
     samples: list[Sample] = []
     for i in range(FEATURE_LOOKBACK - 1, len(bars) - HORIZON_BARS):
         features = _features(bars, i, btc_bars)
-        if features is None:
+        # The complete forward outcome must also span six real 4H intervals.
+        # Kraken omits zero-trade intervals; never reinterpret the next stored
+        # row as the next four-hour candle when an interval is absent.
+        if features is None or not _series_contiguous(bars, i, i + HORIZON_BARS):
             continue
         entry = bars[i].close
         future = bars[i + HORIZON_BARS].close
