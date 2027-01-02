@@ -68,3 +68,41 @@ def test_forward_labels_do_not_bridge_missing_hours():
     samples = build_opportunity_samples(broken)
     assert all(sample.time != broken[88].time for sample in samples)
     assert all(sample.time != broken[100].time for sample in samples)
+
+
+
+def test_capture_event_detects_significant_forward_move():
+    from atlas5.capture_evaluation import _future_event
+
+    data = bars(90)
+    for i in range(61, 74):
+        previous = data[i - 1].close
+        price = previous * 1.003
+        data[i] = HourBar(data[i].time, previous, price * 1.001,
+                          previous * 0.999, price, 1200)
+    event = _future_event(data, 60, 60)
+    assert event is not None
+    assert event["direction"] == "LONG"
+    assert event["hit_hours"] is not None
+    assert event["hit_hours"] <= 12
+
+
+def test_capture_event_rejects_gapped_forward_path():
+    from atlas5.capture_evaluation import _future_event
+
+    data = bars(90)
+    item = data[66]
+    data[66] = HourBar(item.time + timedelta(hours=2), item.open,
+                       item.high, item.low, item.close, item.volume)
+    assert _future_event(data, 60, 60) is None
+
+
+def test_capture_evaluation_is_walk_forward_diagnostic_only():
+    from atlas5.capture_evaluation import evaluate_opportunity_capture
+
+    result = evaluate_opportunity_capture(bars(700), stride=12)
+    assert result["ready"] is True
+    assert result["diagnostic_only"] is True
+    assert result["walk_forward"] == "expanding_chronological_no_lookahead"
+    assert result["evaluation_windows"] > 0
+    assert result["cost_bps_round_trip"] == 60
