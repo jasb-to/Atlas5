@@ -89,7 +89,7 @@ def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     alt = synthetic_bars(100)
     btc = synthetic_bars(100)
     features = _features(alt, 80, btc)
-    assert features is not None and len(features) == 18
+    assert features is not None and len(features) == 21
     assert features[14:18] == (_features(btc, 80)[2], _features(btc, 80)[4],
                                  _features(btc, 80)[7], _features(btc, 80)[9])
     assert features[18] > 0.99  # identical synthetic returns are highly correlated
