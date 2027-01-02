@@ -18,6 +18,12 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert result["test_start"] < result["test_end"]
     assert result["trades"] <= result["out_of_sample_predictions"]
     assert result["max_drawdown"] >= 0
+    by_side = result["out_of_sample_by_side"]
+    assert set(by_side) == {"LONG", "SHORT"}
+    assert sum(item["trades"] for item in by_side.values()) == result["trades"]
+    assert all(item["max_drawdown"] >= 0 for item in by_side.values())
+    assert all(item["trades"] == 0 or item["average_net_return"] is not None
+               for item in by_side.values())
     assert result["model_type"] == "regime_aware_three_expert_ensemble"
     assert set(result["expert_oos"]) == {"trend", "momentum", "mean_reversion"}
     assert all(item["trades"] >= 0 for item in result["expert_oos"].values())
