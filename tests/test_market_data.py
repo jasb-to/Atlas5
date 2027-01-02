@@ -101,6 +101,63 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
 
 
 
+def test_market_data_audit_reports_gaps_but_passes_fresh_aligned_data(monkeypatch):
+    from datetime import datetime, timezone
+    import atlas5.market_data as market_data
+
+    now = datetime.now(timezone.utc)
+    rows_by_interval = {}
+    for interval in (60, 240, 1440):
+        seconds = interval * 60
+        open_epoch = int(now.timestamp()) // seconds * seconds
+        latest = datetime.fromtimestamp(open_epoch, timezone.utc).isoformat()
+        previous = datetime.fromtimestamp(open_epoch - seconds * 2, timezone.utc).isoformat()
+        rows_by_interval[interval] = [
+            {"open_time": previous, "trade_count": 1},
+            {"open_time": latest, "trade_count": 1},
+        ]
+
+    class FakeDB:
+        def __init__(self, url, key):
+            pass
+
+        def read_rows(self, table, filters):
+            return rows_by_interval[int(filters["interval_minutes"].split(".")[1])]
+
+    monkeypatch.setattr(market_data, "SupabaseRest", FakeDB)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    monkeypatch.setenv("ATLAS5_PAIRS", "XBT/USD")
+    monkeypatch.setenv("ATLAS5_INTERVALS", "60,240,1440")
+
+    result = market_data.audit_market_data()
+
+    assert result["status"] == "success"
+    assert result["checks"]["XBT/USD/60"]["gaps_over_interval"] == 1
+    assert result["checks"]["XBT/USD/60"]["stale"] is False
+    assert result["gap_policy"].startswith("reported_only")
+
+
+def test_market_data_audit_fails_when_active_pair_has_no_recent_candles(monkeypatch):
+    import atlas5.market_data as market_data
+
+    class FakeDB:
+        def __init__(self, url, key):
+            pass
+
+        def read_rows(self, table, filters):
+            return []
+
+    monkeypatch.setattr(market_data, "SupabaseRest", FakeDB)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    monkeypatch.setenv("ATLAS5_PAIRS", "XBT/USD")
+    monkeypatch.setenv("ATLAS5_INTERVALS", "60")
+
+    with pytest.raises(DataError, match="missing or stale"):
+        market_data.audit_market_data()
+
+
 def test_partial_ingestion_is_recorded_and_fails_the_workflow(monkeypatch):
     import atlas5.market_data as market_data
 
