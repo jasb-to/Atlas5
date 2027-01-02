@@ -242,6 +242,8 @@ def run_ingestion() -> dict[str, int]:
         "error_summary": "\n".join(errors)[:4000] or None,
     })
     db.cleanup(candle_days, run_days)
-    if errors and not inserted:
+    # A partial feed must fail the Actions job after recording its audit row;
+    # otherwise GitHub reports a green ingestion despite missing markets.
+    if errors:
         raise DataError("; ".join(errors))
-    return {"candles_upserted": inserted, "errors": len(errors)}
+    return {"candles_upserted": inserted, "errors": 0}
