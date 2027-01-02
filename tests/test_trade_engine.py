@@ -77,3 +77,19 @@ def test_walk_forward_trade_backtest_returns_dynamic_and_comparator_metrics():
     assert result["method"] == "rolling_origin_dynamic_ohlc_v1"
     assert set(result["dynamic_exit"]) == set(result["fixed_target"]) == set(result["hold_to_horizon"])
     assert result["stride_bars"] == 24
+
+
+def test_trade_backtest_uses_same_btc_context_as_live_inference(monkeypatch):
+    from atlas5 import research, trade_engine
+    seen = []
+
+    def fake_predict(history, cost_bps, btc_bars=None):
+        seen.append(btc_bars)
+        return {"ready": False, "reason": "test_stub"}
+
+    monkeypatch.setattr(research, "predict", fake_predict)
+    alt = bars(220)
+    btc = bars(220)
+    trade_engine.walk_forward_trade_backtest(alt, cost_bps=60, stride_bars=48, btc_bars=btc)
+    assert seen
+    assert all(item is btc for item in seen)
