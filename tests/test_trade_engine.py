@@ -43,6 +43,41 @@ def test_management_never_widens_stop():
     if "stop" in result:
         assert result["stop"] >= history[-20].close*0.97
 
+def test_management_waits_instead_of_bridging_a_missing_4h_candle():
+    history = bars(80)
+    item = history[-5]
+    history[-5] = Bar(item.time + timedelta(hours=8), item.open, item.high,
+                      item.low, item.close, item.volume)
+    result = manage_open_trade(history, "LONG", 100, 97, 103)
+    assert result == {"action": "WAIT", "reason": "gapped_management_history"}
+
+
+def test_trade_plan_rejects_gapped_current_feature_window():
+    history = bars(260)
+    item = history[200]
+    history[200] = Bar(item.time + timedelta(hours=8), item.open, item.high,
+                       item.low, item.close, item.volume)
+    result = build_trade_plan(history, "LONG")
+    assert result["ready"] is False
+    assert result["reason"] == "insufficient_features"
+
+
+def test_managed_trade_rejects_gapped_forward_path():
+    from atlas5.trade_engine import simulate_managed_trade
+
+    history = bars(30)
+    start = history[-1].time
+    future = [
+        Bar(start + timedelta(hours=4), 100, 101, 99, 100, 1000),
+        Bar(start + timedelta(hours=12), 100, 102, 99, 101, 1000),
+    ]
+    plan = {"ready": True, "side": "LONG", "entry": 100, "stop": 98,
+            "target1": 101, "target2": None, "risk_pct": 0.02,
+            "target1_gross_pct": 0.01, "atr": 1.0}
+    result = simulate_managed_trade(history, future, plan)
+    assert result == {"filled": False, "reason": "gapped_future_path"}
+
+
 def test_trailing_stop_uses_prior_candles_not_current_candle_extreme():
     start=datetime(2026,1,1,tzinfo=timezone.utc)
     history=[Bar(start+timedelta(hours=4*i),100,100.5,99.5,100,1000) for i in range(30)]
