@@ -330,7 +330,8 @@ def simulate_managed_trade(history: Sequence[Any], future: Sequence[Any],
 
 
 def walk_forward_trade_backtest(bars: Sequence[Any], cost_bps: float = 60.0,
-                                stride_bars: int = 48) -> dict[str, Any]:
+                                stride_bars: int = 48,
+                                btc_bars: Sequence[Any] | None = None) -> dict[str, Any]:
     """Untouched rolling-origin trade test; each plan sees history only up to its signal bar."""
     from atlas5.research import predict
     start = 47 + 6 + 40
@@ -338,7 +339,7 @@ def walk_forward_trade_backtest(bars: Sequence[Any], cost_bps: float = 60.0,
     reasons: dict[str, int] = {}
     for index in range(start, len(bars)-6, max(1, stride_bars)):
         history = bars[:index+1]
-        forecast = predict(history, cost_bps)
+        forecast = predict(history, cost_bps, btc_bars)
         if not forecast.get("ready") or forecast["action"] not in {"LONG", "SHORT"}:
             continue
         plan = build_trade_plan(history, forecast["action"], cost_bps)
