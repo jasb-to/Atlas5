@@ -12,6 +12,30 @@ from atlas5.research import (
     TIMEFRAME_MINUTES, Bar, _distance, build_samples,
 )
 
+def _side_summary(values: list[float]) -> dict[str, Any]:
+    """Summarise one side without mixing LONG and SHORT outcomes."""
+    if not values:
+        return {"trades": 0, "win_rate": None, "average_net_return": None,
+                "compounded_net_return": 0.0, "max_drawdown": 0.0,
+                "profit_factor": None}
+    equity = peak = 1.0
+    drawdown = 0.0
+    for value in values:
+        equity *= 1 + value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, (peak - equity) / peak)
+    gains = sum(value for value in values if value > 0)
+    losses = abs(sum(value for value in values if value < 0))
+    return {
+        "trades": len(values),
+        "win_rate": round(sum(value > 0 for value in values) / len(values), 4),
+        "average_net_return": round(statistics.fmean(values), 6),
+        "compounded_net_return": round(equity - 1, 6),
+        "max_drawdown": round(drawdown, 6),
+        "profit_factor": round(gains / losses, 4) if losses else (None if not gains else "infinite"),
+    }
+
+
 def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
                           stride_bars: int = HORIZON_BARS,
                           btc_bars: list[Bar] | None = None) -> dict[str, Any]:
@@ -107,6 +131,10 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         })
     trades = [row for row in tested if row["action"] != "WAIT"]
     returns = [row["net"] for row in trades]
+    side_metrics = {
+        side: _side_summary([row["net"] for row in trades if row["action"] == side])
+        for side in ("LONG", "SHORT")
+    }
     equity = peak = 1.0
     drawdown = 0.0
     for value in returns:
@@ -143,6 +171,7 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "compounded_net_return": round(equity - 1, 6),
         "max_drawdown": round(drawdown, 6),
         "profit_factor": round(wins / losses, 4) if losses else (None if not wins else "infinite"),
+        "out_of_sample_by_side": side_metrics,
         "benchmark_buy_hold_return": round(benchmark_equity - 1, 6),
         "probability_calibration": {
             "predictions": len(calibration_records),
