@@ -50,6 +50,18 @@ def _dt(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def _bar_index_at_time(bars: list[Bar], target: datetime) -> int | None:
+    """Binary-search a time-sorted candle series without copying its timestamps."""
+    low, high = 0, len(bars)
+    while low < high:
+        middle = (low + high) // 2
+        if bars[middle].time < target:
+            low = middle + 1
+        else:
+            high = middle
+    return low if low < len(bars) and bars[low].time == target else None
+
+
 def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> tuple[float, ...] | None:
     """Causal market-state vector: all inputs are closed candles at or before end."""
     if end < FEATURE_LOOKBACK - 1:
@@ -87,8 +99,7 @@ def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> t
     if btc_bars is None:
         return base
     # Require an exact same-open-time BTC candle: never forward-fill or peek.
-    btc_index = next((i for i in range(len(btc_bars) - 1, -1, -1)
-                      if btc_bars[i].time == bars[end].time), None)
+    btc_index = _bar_index_at_time(btc_bars, bars[end].time)
     if btc_index is None or btc_index < FEATURE_LOOKBACK - 1:
         return None
     btc = _features(btc_bars, btc_index)
@@ -97,12 +108,11 @@ def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> t
     # Rolling return correlation uses only paired adjacent closed candles.
     # Requiring at least half the 24 intervals avoids manufacturing correlation
     # from sparse/misaligned markets.
-    btc_lookup = {bar.time: i for i, bar in enumerate(btc_bars)}
     paired_asset_returns = []
     paired_btc_returns = []
     for j in range(max(1, end - 23), end + 1):
-        current_btc = btc_lookup.get(bars[j].time)
-        previous_btc = btc_lookup.get(bars[j - 1].time)
+        current_btc = _bar_index_at_time(btc_bars, bars[j].time)
+        previous_btc = _bar_index_at_time(btc_bars, bars[j - 1].time)
         if current_btc is None or previous_btc is None:
             continue
         asset_previous = bars[j - 1].close
