@@ -82,3 +82,14 @@ def test_trade_quality_gate_requires_enough_oos_trades_and_beats_baselines():
         "hold_to_horizon": {"average_net_return": 0.001},
     }
     assert trade_quality_gate(strong)["ready"] is True
+
+
+def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
+    from atlas5.research import _features
+    alt = synthetic_bars(100)
+    btc = synthetic_bars(100)
+    features = _features(alt, 80, btc)
+    assert features is not None and len(features) == 18
+    assert features[14:] == _features(btc, 80)[2:3] + _features(btc, 80)[4:5] + _features(btc, 80)[7:8] + _features(btc, 80)[9:10]
+    shifted = [Bar(row.time + timedelta(hours=4), row.open, row.high, row.low, row.close, row.volume) for row in btc]
+    assert _features(alt, 80, shifted) is None
