@@ -91,7 +91,7 @@ def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     features = _features(alt, 80, btc)
     assert features is not None and len(features) == 18
     assert features[14:] == _features(btc, 80)[2:3] + _features(btc, 80)[4:5] + _features(btc, 80)[7:8] + _features(btc, 80)[9:10]
-    shifted = [Bar(row.time + timedelta(hours=4), row.open, row.high, row.low, row.close, row.volume) for row in btc]
+    shifted = [Bar(row.time + timedelta(hours=1), row.open, row.high, row.low, row.close, row.volume) for row in btc]
     assert _features(alt, 80, shifted) is None
 
     # Historical training examples and current inference must use the same
