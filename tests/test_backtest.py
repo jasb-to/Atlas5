@@ -32,3 +32,8 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert adaptive["trades"] <= adaptive["predictions"]
     assert adaptive["average_net_return_per_prediction"] is not None
     assert adaptive["equal_weight_baseline_average_net_return_per_prediction"] is not None
+    calibration = result["probability_calibration"]
+    assert calibration["predictions"] == result["out_of_sample_predictions"]
+    assert calibration["multiclass_brier_score"] >= 0
+    assert calibration["multiclass_log_loss"] >= 0
+    assert len(calibration["top_class_reliability"]) == 5
