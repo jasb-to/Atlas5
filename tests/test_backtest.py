@@ -22,6 +22,12 @@ def test_walk_forward_backtest_uses_rolling_matured_training_only():
     assert set(by_side) == {"LONG", "SHORT"}
     assert sum(item["trades"] for item in by_side.values()) == result["trades"]
     assert all(item["max_drawdown"] >= 0 for item in by_side.values())
+    assert isinstance(result["directional_by_asset_regime"], dict)
+    assert isinstance(result["directional_by_btc_regime"], dict)
+    splits = result["directional_chronological_splits"]
+    assert set(splits) == {"early", "middle", "late"}
+    assert sum(sum(side["trades"] for side in split["by_side"].values())
+               for split in splits.values()) == result["trades"]
     assert all(item["trades"] == 0 or item["average_net_return"] is not None
                for item in by_side.values())
     assert result["model_type"] == "regime_aware_three_expert_ensemble"
