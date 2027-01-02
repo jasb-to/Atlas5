@@ -67,7 +67,9 @@ def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> t
     """Causal market-state vector: all inputs are closed candles at or before end."""
     if end < FEATURE_LOOKBACK - 1:
         return None
-    window = bars[:end + 1]
+    # Every feature below has a maximum 100-candle lookback. Avoid copying
+    # the full history for each rolling sample; this preserves values exactly.
+    window = bars[max(0, end - 99):end + 1]
     closes = [b.close for b in window]
     highs = [b.high for b in window[-48:]]
     lows = [b.low for b in window[-48:]]
