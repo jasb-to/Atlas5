@@ -177,7 +177,7 @@ def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
         action = "SHORT"
     return {"experts": experts, "probabilities": probabilities, "expected_return": expected,
             "long_votes": long_votes, "short_votes": short_votes,
-            "expert_agreement": ensemble["expert_agreement"], "action": action}
+            "expert_agreement": max(long_votes, short_votes), "action": action}
 
 
 def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
