@@ -86,16 +86,16 @@ def test_trade_quality_gate_requires_enough_oos_trades_and_beats_baselines():
 
 def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     from atlas5.research import _features
-    alt = synthetic_bars(100)
-    btc = synthetic_bars(100)
-    features = _features(alt, 80, btc)
+    alt = synthetic_bars(260)
+    btc = synthetic_bars(260)
+    features = _features(alt, 200, btc)
     assert features is not None and len(features) == 21
     assert features[14:18] == (_features(btc, 80)[2], _features(btc, 80)[4],
                                  _features(btc, 80)[7], _features(btc, 80)[9])
     assert features[18] > 0.99  # identical synthetic returns are highly correlated
     assert abs(features[19]) < 1e-12 and abs(features[20]) < 1e-12
     shifted = [Bar(row.time + timedelta(hours=1), row.open, row.high, row.low, row.close, row.volume) for row in btc]
-    assert _features(alt, 80, shifted) is None
+    assert _features(alt, 200, shifted) is None
 
     # Historical training examples and current inference must use the same
     # 18-dimensional, exact-timestamp BTC-aware representation.
