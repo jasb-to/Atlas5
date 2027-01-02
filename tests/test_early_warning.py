@@ -114,3 +114,8 @@ def test_capture_evaluation_is_walk_forward_diagnostic_only():
     assert "opportunity_window_recall" in result
     assert "average_hours_to_threshold_hit" in result
     assert result["cost_bps_round_trip"] == 60
+    assert set(result["baseline_comparison"]) == {
+        "momentum_6h_sign", "momentum_12h_sign", "ema8_21_sign"
+    }
+    assert all("warning_precision" in metrics and "opportunity_window_recall" in metrics
+               for metrics in result["baseline_comparison"].values())
