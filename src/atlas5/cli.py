@@ -10,11 +10,12 @@ from atlas5.outcomes import run_evaluation
 from atlas5.history_import import run_archive_import
 from atlas5.paper import run_paper, run_telegram_test
 from atlas5.early_warning import run_early_warning
+from atlas5.capture_evaluation import run_capture_evaluation
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="atlas5")
-    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "paper", "early-warning", "telegram-test", "import-history"])
+    parser.add_argument("command", choices=["ingest", "analyse", "evaluate", "paper", "early-warning", "capture-evaluate", "telegram-test", "import-history"])
     parser.add_argument("--archive", help="Path to a combined Kraken OHLCVT ZIP archive")
     args = parser.parse_args()
     if args.command == "ingest":
@@ -27,6 +28,8 @@ def main() -> None:
         result = run_paper()
     elif args.command == "early-warning":
         result = run_early_warning()
+    elif args.command == "capture-evaluate":
+        result = run_capture_evaluation()
     elif args.command == "telegram-test":
         result = run_telegram_test()
     else:
