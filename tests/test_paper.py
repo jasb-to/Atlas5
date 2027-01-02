@@ -75,8 +75,9 @@ def test_paper_restart_does_not_manage_same_closed_bar_twice(monkeypatch):
     from atlas5 import paper
 
     latest = _paper_test_bars()[-1]
-    position = {"id": "p1", "symbol": "BTC", "side": "LONG",
-                "last_managed_bar": latest.time.isoformat()}
+    position = {"id": "p1", "position_key": "BTC:4h:recovery", "symbol": "BTC",
+                "side": "LONG", "entry_price": 100.0, "opened_at": latest.time.isoformat(),
+                "plan": {}, "last_managed_bar": latest.time.isoformat()}
     class FakeStore:
         def __init__(self): self.patches = []
         def rows(self, table, filters):
@@ -87,11 +88,15 @@ def test_paper_restart_does_not_manage_same_closed_bar_twice(monkeypatch):
     monkeypatch.setattr(paper, "Store", lambda: db)
     monkeypatch.setattr(paper, "_bars", lambda db, symbol: _paper_test_bars())
     managed = []
+    events = []
     monkeypatch.setattr(paper, "manage_open_trade", lambda *a, **k: managed.append(True))
+    monkeypatch.setattr(paper, "_event", lambda *a, **k: events.append(a))
     result = paper.run_paper()
     assert result["managed"] == 0
     assert managed == []
     assert db.patches == []
+    assert len(events) == 1
+    assert events[0][2] == "ENTRY"
 
 
 def test_paper_partial_exit_books_only_remaining_fraction_and_costs(monkeypatch):
