@@ -267,3 +267,24 @@ def test_paper_stop_gap_exits_at_open_not_stale_stop_price(monkeypatch):
     assert update["status"] == "CLOSED"
     assert update["exit_price"] == 90.0
     assert abs(update["realised_net_return"] - (-0.106)) < 1e-9
+
+
+
+def test_paper_skips_stale_4h_data_before_opening_or_managing(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from atlas5 import paper
+    from atlas5.research import Bar
+
+    start = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    stale_bars = [Bar(start + timedelta(hours=4*i), 100, 101, 99, 100, 1000)
+                  for i in range(25)]
+    class FakeStore:
+        def rows(self, table, filters):
+            raise AssertionError("stale market data must be rejected before database state is read")
+    monkeypatch.setattr(paper, "Store", FakeStore)
+    monkeypatch.setattr(paper, "_bars", lambda db, symbol: stale_bars)
+
+    result = paper.run_paper()
+    assert result["opened"] == 0
+    assert result["managed"] == 0
+    assert result["skipped"]["BTC"] == "stale_4h_data"
