@@ -100,9 +100,13 @@ def test_capture_event_rejects_gapped_forward_path():
 def test_capture_evaluation_is_walk_forward_diagnostic_only():
     from atlas5.capture_evaluation import evaluate_opportunity_capture
 
-    result = evaluate_opportunity_capture(bars(700), stride=12)
+    result = evaluate_opportunity_capture(bars(700))
     assert result["ready"] is True
     assert result["diagnostic_only"] is True
     assert result["walk_forward"] == "expanding_chronological_no_lookahead"
     assert result["evaluation_windows"] > 0
+    assert result["stride_hours"] == 1
+    assert "significant_opportunity_windows" in result
+    assert "opportunity_window_recall" in result
+    assert "average_hours_to_threshold_hit" in result
     assert result["cost_bps_round_trip"] == 60
