@@ -16,7 +16,7 @@ from typing import Any
 from atlas5.early_warning import (
     COST_BPS_DEFAULT, HORIZON, LOOKBACK, MIN_SAMPLES, MAX_NEIGHBOURS,
     HourBar, OpportunitySample, _distance, build_opportunity_samples,
-    opportunity_features,
+    classify_forward_opportunity, opportunity_features,
 )
 from atlas5.market_data import DataError, SupabaseRest
 
@@ -27,37 +27,8 @@ MIN_EVENT_THRESHOLD = 0.012
 
 
 def _future_event(bars: list[HourBar], index: int, cost_bps: float) -> dict[str, Any] | None:
-    """Classify a significant move using only the matured future path for scoring."""
-    if index + HORIZON >= len(bars):
-        return None
-    path = bars[index + 1:index + HORIZON + 1]
-    if len(path) != HORIZON:
-        return None
-    if any(path[j].time - (bars[index].time if j == 0 else path[j - 1].time)
-           != timedelta(hours=1) for j in range(len(path))):
-        return None
-    start = bars[index].close
-    prior = bars[max(0, index - 24):index + 1]
-    closes = [bar.close for bar in prior]
-    returns = [closes[j] / closes[j - 1] - 1 for j in range(1, len(closes))]
-    realised_vol = statistics.pstdev(returns) if len(returns) > 1 else 0.0
-    threshold = max(MIN_EVENT_THRESHOLD, 2 * cost_bps / 10_000,
-                    VOLATILITY_MULTIPLE * realised_vol * math.sqrt(HORIZON))
-    up_excursion = max(bar.high for bar in path) / start - 1
-    down_excursion = 1 - min(bar.low for bar in path) / start
-    if up_excursion >= threshold and up_excursion >= down_excursion * 1.2:
-        direction = "LONG"
-        hit = next(j + 1 for j, bar in enumerate(path) if bar.high / start - 1 >= threshold)
-        excursion = up_excursion
-    elif down_excursion >= threshold and down_excursion >= up_excursion * 1.2:
-        direction = "SHORT"
-        hit = next(j + 1 for j, bar in enumerate(path) if 1 - bar.low / start >= threshold)
-        excursion = down_excursion
-    else:
-        direction, hit, excursion = "NONE", None, max(up_excursion, down_excursion)
-    return {"direction": direction, "threshold": threshold,
-            "up_excursion": up_excursion, "down_excursion": down_excursion,
-            "excursion": excursion, "hit_hours": hit}
+    """Use the same matured, volatility-adjusted barrier labels as model training."""
+    return classify_forward_opportunity(bars, index, cost_bps)
 
 
 def _predict(current: tuple[float, ...], training: list[OpportunitySample], cost_bps: float) -> str:
