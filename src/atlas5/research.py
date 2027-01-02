@@ -16,9 +16,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from atlas5.market_data import DataError, SupabaseRest
+from atlas5.paper_learning import derive_paper_expert_weights
 
 MODEL_ID = "atlas5_regime_aware_ensemble"
-MODEL_REVISION = "0.3.0"
+MODEL_REVISION = "0.4.0"
 TIMEFRAME_MINUTES = 240
 HORIZON_BARS = 6
 FEATURE_LOOKBACK = 48
@@ -247,7 +248,8 @@ def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
 
 
 def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
-            btc_bars: list[Bar] | None = None) -> dict[str, Any]:
+            btc_bars: list[Bar] | None = None,
+            expert_weights: dict[str, float] | None = None) -> dict[str, Any]:
     """Regime-aware three-expert ensemble using only fully matured historical labels."""
     if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
         return {"ready": False, "reason": "insufficient_history", "bars_available": len(bars)}
@@ -261,7 +263,7 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         return {"ready": False, "reason": "insufficient_matured_labels",
                 "bars_available": len(bars), "training_samples": len(training)}
 
-    ensemble = ensemble_prediction(current, training, cost_bps)
+    ensemble = ensemble_prediction(current, training, cost_bps, expert_weights=expert_weights)
     experts = ensemble["experts"]
     probs = ensemble["probabilities"]
     expected = ensemble["expected_return"]
@@ -291,6 +293,7 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "expert_votes": {name: value["action"] for name, value in experts.items()},
         "expert_expected_returns": {name: round(value["expected_return"], 8) for name, value in experts.items()},
         "expert_agreement": max(long_votes, short_votes),
+        "expert_weights": ensemble["expert_weights"],
     }
 
 
@@ -349,6 +352,8 @@ def _write_decision(db: SupabaseRest, pair: str, result: dict[str, Any]) -> None
         "trade_plan_rejection": result.get("trade_plan_rejection"),
         "model_type": result.get("model_type"),
         "btc_context": result.get("btc_context"),
+        "paper_learning": result.get("paper_learning"),
+        "expert_weights": result.get("expert_weights"),
         "regime": result.get("regime"),
         "expert_votes": result.get("expert_votes"),
         "expert_expected_returns": result.get("expert_expected_returns"),
@@ -427,10 +432,34 @@ def run_analysis() -> dict[str, Any]:
     from atlas5.trade_engine import build_trade_plan, walk_forward_trade_backtest
     # Load BTC once; altcoin context is aligned by exact closed-candle timestamp.
     context_bars = _fetch_bars(db, "XBT/USD", max_bars)
+    # Learn only from closed positions produced by this model revision. The
+    # current decision's cutoff is its next-candle decision time.
+    closed_positions = db.read_rows("atlas5_paper_positions", {
+        "status": "eq.CLOSED", "model_revision": f"eq.{MODEL_REVISION}",
+        "select": "decision_id,side,status,closed_at,realised_net_return",
+        "order": "closed_at.desc", "limit": "500",
+    })
+    decision_ids = sorted({str(row["decision_id"]) for row in closed_positions if row.get("decision_id") is not None})
+    learning_decisions = db.read_rows("atlas5_decisions", {
+        "id": "in.(" + ",".join(decision_ids) + ")",
+        "select": "id,evidence_for,model_revision",
+    }) if decision_ids else []
     for pair in pairs:
         bars = _fetch_bars(db, pair, max_bars)
         btc_context = context_bars if pair.split("/")[0] != "XBT" else None
-        result = predict(bars, cost_bps, btc_context)
+        current_features = _features(bars, len(bars) - 1, btc_context) if bars else None
+        if current_features is not None:
+            trend = "BULLISH" if current_features[9] > 0.002 else ("BEARISH" if current_features[9] < -0.002 else "RANGE")
+            volatility = "EXPANDING" if current_features[7] > 1.25 else ("CONTRACTING" if current_features[7] < 0.80 else "NORMAL")
+            decision_cutoff = bars[-1].time + timedelta(minutes=TIMEFRAME_MINUTES)
+            learning = derive_paper_expert_weights(
+                closed_positions, learning_decisions,
+                {"trend": trend, "volatility": volatility}, decision_cutoff,
+            )
+            result = predict(bars, cost_bps, btc_context, learning["weights"])
+            result["paper_learning"] = learning
+        else:
+            result = predict(bars, cost_bps, btc_context)
         if result.get("ready"):
             if result["action"] in {"LONG", "SHORT"}:
                 plan = build_trade_plan(bars, result["action"], cost_bps)
