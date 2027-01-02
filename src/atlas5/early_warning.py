@@ -45,11 +45,22 @@ def _ema(values: list[float], period: int) -> float:
     return result
 
 
+def _hourly_contiguous(bars: list[HourBar], start: int, end: int) -> bool:
+    """Reject windows that bridge missing hourly candles."""
+    return all(
+        bars[i].time - bars[i - 1].time == timedelta(hours=1)
+        for i in range(start + 1, end + 1)
+    )
+
+
 def opportunity_features(bars: list[HourBar], end: int) -> tuple[float, ...] | None:
-    """Features from completed 1H bars only; no future candle is read."""
+    """Features from completed, consecutive 1H bars only; no future candle is read."""
     if end < LOOKBACK - 1:
         return None
-    window = bars[end - LOOKBACK + 1:end + 1]
+    start = end - LOOKBACK + 1
+    if not _hourly_contiguous(bars, start, end):
+        return None
+    window = bars[start:end + 1]
     closes = [b.close for b in window]
     returns = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
     vol = statistics.pstdev(returns[-24:]) if len(returns) >= 2 else 0.0
@@ -84,7 +95,9 @@ def build_opportunity_samples(
     samples: list[OpportunitySample] = []
     for i in range(LOOKBACK - 1, len(bars) - HORIZON):
         features = opportunity_features(bars, i)
-        if features is None:
+        # Both the feature window and its forward label must represent real,
+        # consecutive hourly intervals; never treat sparse rows as elapsed hours.
+        if features is None or not _hourly_contiguous(bars, i, i + HORIZON):
             continue
         outcome = bars[i + HORIZON].close / bars[i].close - 1
         label = "up" if outcome > cost else "down" if outcome < -cost else "flat"
@@ -187,6 +200,19 @@ def run_early_warning() -> dict[str, Any]:
             float(row["open"]), float(row["high"]), float(row["low"]),
             float(row["close"]), float(row["volume"]),
         ) for row in rows]
+        if not parsed:
+            output[pair] = {"ready": False, "status": "NO_CANDLES", "bars_available": 0}
+            continue
+        # open_time is the candle's opening timestamp; it becomes usable one
+        # hour later. Do not issue warnings from a stale market-data feed.
+        candle_close_time = parsed[-1].time + timedelta(hours=1)
+        data_age = datetime.now(timezone.utc) - candle_close_time
+        if data_age > timedelta(hours=2):
+            output[pair] = {"ready": False, "status": "STALE_1H_DATA",
+                            "latest_closed_1h_bar": parsed[-1].time.isoformat(),
+                            "data_age_minutes": round(data_age.total_seconds() / 60),
+                            "bars_available": len(parsed)}
+            continue
         result = assess_early_opportunity(parsed, cost_bps)
         output[pair] = result
         if result.get("ready"):
