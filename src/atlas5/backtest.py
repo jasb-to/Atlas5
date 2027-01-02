@@ -24,6 +24,7 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         name: {"trades": 0, "net_returns": [], "correct": 0}
         for name in ("trend", "momentum", "mean_reversion")
     }
+    regime_results: dict[str, dict[str, dict[str, Any]]] = {}
     for test in samples[::max(1, stride_bars)]:
         # Labels must have fully matured before the test candle closes.
         training = [sample for sample in samples if sample.time + maturity <= test.time]
@@ -32,7 +33,15 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         result = ensemble_prediction(test.features, training, cost_bps)
         action = result["action"]
         net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
-        tested.append({"time": test.time, "action": action, "net": net, "benchmark": test.outcome})
+        trend_regime = "BULLISH" if test.features[9] > 0.002 else ("BEARISH" if test.features[9] < -0.002 else "RANGE")
+        volatility_regime = "EXPANDING" if test.features[7] > 1.25 else ("CONTRACTING" if test.features[7] < 0.80 else "NORMAL")
+        regime_key = f"{trend_regime}_{volatility_regime}"
+        tested.append({"time": test.time, "action": action, "net": net, "benchmark": test.outcome,
+                       "regime": regime_key})
+        regime_results.setdefault(regime_key, {
+            name: {"trades": 0, "net_returns": [], "correct": 0}
+            for name in ("trend", "momentum", "mean_reversion")
+        })
         for name, expert in result["experts"].items():
             expert_action = expert["action"]
             if expert_action == "WAIT":
@@ -41,6 +50,9 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             expert_results[name]["trades"] += 1
             expert_results[name]["net_returns"].append(expert_net)
             expert_results[name]["correct"] += int(expert_net > 0)
+            regime_results[regime_key][name]["trades"] += 1
+            regime_results[regime_key][name]["net_returns"].append(expert_net)
+            regime_results[regime_key][name]["correct"] += int(expert_net > 0)
 
     trades = [row for row in tested if row["action"] != "WAIT"]
     returns = [row["net"] for row in trades]
@@ -62,6 +74,16 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             "win_rate": round(metrics["correct"] / len(values), 4) if values else None,
             "total_net_return": round(math.prod(1 + value for value in values) - 1, 6) if values else None,
         }
+    regime_metrics = {}
+    for regime, experts in regime_results.items():
+        regime_metrics[regime] = {}
+        for name, metrics in experts.items():
+            values = metrics["net_returns"]
+            regime_metrics[regime][name] = {
+                "trades": metrics["trades"],
+                "average_net_return": round(statistics.fmean(values), 6) if values else None,
+                "win_rate": round(metrics["correct"] / len(values), 4) if values else None,
+            }
     return {
         "model_type": "regime_aware_three_expert_ensemble",
         "out_of_sample_predictions": len(tested), "trades": len(trades),
@@ -72,6 +94,7 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "profit_factor": round(wins / losses, 4) if losses else (None if not wins else "infinite"),
         "benchmark_buy_hold_return": round(benchmark_equity - 1, 6),
         "expert_oos": expert_metrics,
+        "expert_oos_by_regime": regime_metrics,
         "test_start": tested[0]["time"].isoformat() if tested else None,
         "test_end": tested[-1]["time"].isoformat() if tested else None,
         "stride_bars": max(1, stride_bars),
