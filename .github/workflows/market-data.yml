@@ -42,3 +42,10 @@ jobs:
           ATLAS5_RETENTION_DAYS: ${{ vars.ATLAS5_RETENTION_DAYS }}
           ATLAS5_RUN_RETENTION_DAYS: ${{ vars.ATLAS5_RUN_RETENTION_DAYS }}
         run: python -m atlas5.cli ingest
+      - name: Audit recent closed candles across active pairs and timeframes
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ATLAS5_PAIRS: ${{ vars.ATLAS5_PAIRS }}
+          ATLAS5_INTERVALS: ${{ vars.ATLAS5_INTERVALS }}
+        run: python -m atlas5.cli audit
