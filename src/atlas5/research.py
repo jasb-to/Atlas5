@@ -137,7 +137,8 @@ def _expert_prediction(current: tuple[float, ...], training: list[Sample],
             "expected_return": expected, "neighbours": len(ranked)}
 
 
-def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,\n                  btc_bars: list[Bar] | None = None) -> list[Sample]:
+def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
+                  btc_bars: list[Bar] | None = None) -> list[Sample]:
     """Create labelled examples only where the complete 24-hour forward horizon exists."""
     cost = cost_bps / 10_000
     samples: list[Sample] = []
