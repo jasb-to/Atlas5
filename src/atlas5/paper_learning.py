@@ -96,23 +96,22 @@ def derive_paper_expert_weights(
             "as_of": cutoff.isoformat(),
         }
 
-    raw = {}
-    means = {}
-    for name, values in scores.items():
-        mean = sum(values) / len(values)
-        means[name] = mean
-        confidence = len(values) / (len(values) + 30.0)
-        raw[name] = max(0.20, min(0.60, (1.0 / 3.0) + confidence * mean * 12.0))
-    weights = _bounded_weights(raw)
+    means = {name: sum(values) / len(values) for name, values in scores.items()}
+    # These scores reuse ensemble trade P&L as a proxy for each expert's
+    # counterfactual result. That is not valid causal attribution, so never
+    # feed the resulting weights back into live inference.
     return {
-        "enabled": True,
-        "reason": "learned_from_prior_closed_paper_trades",
+        "enabled": False,
+        "diagnostic_only": True,
+        "reason": "counterfactual_expert_attribution_not_validated",
         "eligible_closed_trades": eligible,
         "minimum_closed_trades": min_closed_trades,
         "expert_observations": counts,
-        "expert_mean_attributed_net_return": {name: round(value, 8) for name, value in means.items()},
-        "weights": weights,
+        "diagnostic_expert_mean_attributed_net_return": {
+            name: round(value, 8) for name, value in means.items()
+        },
+        "weights": dict(EQUAL_WEIGHTS),
         "ignored": ignored,
         "as_of": cutoff.isoformat(),
-        "method": "regime_specific_closed_paper_outcome_shrinkage_v1",
+        "method": "diagnostic_only_non_counterfactual_attribution_v1",
     }
