@@ -226,3 +226,39 @@ def test_paper_rejects_entry_after_adverse_gap_exceeds_quarter_atr(monkeypatch):
     assert result["opened"] == 0
     assert result["skipped"]["BTC"] == "entry_gap_exceeded"
     assert not any(table == "atlas5_paper_positions" for table, _ in db.inserts)
+
+
+
+def test_paper_stop_gap_exits_at_open_not_stale_stop_price(monkeypatch):
+    from atlas5 import paper
+    from atlas5.research import Bar
+
+    bars = _paper_test_bars()
+    last = bars[-1]
+    bars[-1] = Bar(last.time, 90.0, 92.0, 88.0, 91.0, 1000)
+    position = {"id": "p1", "position_key": "BTC:4h:test", "symbol": "BTC",
+        "side": "LONG", "entry_price": 100.0, "current_stop": 95.0,
+        "target1": 105.0, "target2": 110.0, "peak_price": 104.0,
+        "partial_taken": False, "remaining_fraction": 1.0,
+        "realised_net_return": 0.0, "plan": {"round_trip_cost_bps": 60},
+        "last_managed_bar": None}
+    class FakeStore:
+        def __init__(self): self.patches = []
+        def rows(self, table, filters):
+            if table == "atlas5_paper_positions" and filters.get("symbol") == "eq.BTC": return [position]
+            return []
+        def patch(self, table, filters, body): self.patches.append(body)
+    db = FakeStore()
+    monkeypatch.setattr(paper, "Store", lambda: db)
+    monkeypatch.setattr(paper, "_bars", lambda db, symbol: bars)
+    monkeypatch.setattr(paper, "manage_open_trade", lambda *a, **k: {
+        "action": "EXIT", "reason": "protective_or_trailing_stop_touched",
+        "stop": 95.0})
+    monkeypatch.setattr(paper, "_event", lambda *a, **k: None)
+
+    result = paper.run_paper()
+    update = db.patches[0]
+    assert result["managed"] == 1
+    assert update["status"] == "CLOSED"
+    assert update["exit_price"] == 90.0
+    assert abs(update["realised_net_return"] - (-0.106)) < 1e-9
