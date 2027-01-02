@@ -121,6 +121,7 @@ opportunity windows, not the percentage of distinct trend episodes captured.
         "stride_hours": stride,
         "horizon_hours": HORIZON,
         "significant_move_threshold": "max(1.2%, 2x round-trip costs, 1.5x trailing volatility * sqrt(12))",
+        "training_label_definition": "same_volatility_adjusted_12h_excursion_barrier",
         "warnings": warning_count,
         "correct_warnings": correct_warnings,
         "false_warnings": false_warnings,
