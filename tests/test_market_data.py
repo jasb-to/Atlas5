@@ -101,6 +101,42 @@ def test_empty_github_variables_use_safe_defaults(monkeypatch):
 
 
 
+def test_partial_ingestion_is_recorded_and_fails_the_workflow(monkeypatch):
+    import atlas5.market_data as market_data
+
+    calls = []
+
+    class FakeDB:
+        def __init__(self, url, key):
+            pass
+
+        def upsert_candles(self, candles):
+            return len(candles)
+
+        def insert_run(self, row):
+            calls.append(("run", row["status"], row["candles_upserted"]))
+
+        def cleanup(self, candle_days, run_days):
+            calls.append(("cleanup", candle_days, run_days))
+
+    monkeypatch.setattr(market_data, "SupabaseRest", FakeDB)
+    monkeypatch.setattr(
+        market_data, "fetch_kraken_ohlc",
+        lambda pair, interval: (_ for _ in ()).throw(DataError("temporary feed failure"))
+        if pair == "XBT/USD" and interval == 60 else [],
+    )
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    monkeypatch.setenv("ATLAS5_PAIRS", "XBT/USD")
+    monkeypatch.setenv("ATLAS5_INTERVALS", "60,240")
+
+    with pytest.raises(DataError, match="temporary feed failure"):
+        market_data.run_ingestion()
+
+    assert ("run", "partial", 0) in calls
+    assert ("cleanup", 36500, 90) in calls
+
+
 def test_postgrest_timestamp_filter_encodes_utc_plus_sign():
     from urllib.parse import quote
 
