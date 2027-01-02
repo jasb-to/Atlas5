@@ -60,7 +60,7 @@ def _future_event(bars: list[HourBar], index: int, cost_bps: float) -> dict[str,
             "excursion": excursion, "hit_hours": hit}
 
 
-def _predict(current: tuple[float, ...], training: list[OpportunitySample]) -> str:
+def _predict(current: tuple[float, ...], training: list[OpportunitySample], cost_bps: float) -> str:
     dimensions = list(zip(*(sample.features for sample in training)))
     scales = tuple(max(statistics.pstdev(values), 1e-6) for values in dimensions)
     ranked = sorted(
@@ -78,9 +78,9 @@ def _predict(current: tuple[float, ...], training: list[OpportunitySample]) -> s
         return "NONE"
     p_up, p_down = votes["up"] / total, votes["down"] / total
     expected /= total
-    if p_up >= 0.48 and p_up > p_down and expected > COST_BPS_DEFAULT / 10_000:
+    if p_up >= 0.48 and p_up > p_down and expected > cost_bps / 10_000:
         return "LONG"
-    if p_down >= 0.48 and p_down > p_up and expected < -COST_BPS_DEFAULT / 10_000:
+    if p_down >= 0.48 and p_down > p_up and expected < -cost_bps / 10_000:
         return "SHORT"
     return "NONE"
 
@@ -116,7 +116,7 @@ def evaluate_opportunity_capture(
                     if sample.time + timedelta(hours=HORIZON + 1) <= cutoff]
         if len(training) < MIN_SAMPLES:
             continue
-        warning = _predict(current, training)
+        warning = _predict(current, training, cost_bps)
         scored += 1
         if event["direction"] != "NONE":
             event_count += 1
