@@ -50,7 +50,7 @@ def _dt(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def _features(bars: list[Bar], end: int) -> tuple[float, ...] | None:
+def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> tuple[float, ...] | None:
     """Causal market-state vector: all inputs are closed candles at or before end."""
     if end < FEATURE_LOOKBACK - 1:
         return None
@@ -78,12 +78,23 @@ def _features(bars: list[Bar], end: int) -> tuple[float, ...] | None:
     volume_ratio = volumes[-1] / volume_base if volume_base > 0 else 1.0
     span = max(highs) - min(lows)
     range_position = (c - min(lows)) / span if span > 0 else 0.5
-    return (
+    base = (
         ret(1), ret(3), ret(6), ret(12), ret(24),
         vol6, vol24, vol6 / max(vol24, 1e-9),
         c / ema8 - 1, ema8 / ema21 - 1, c / sma48 - 1,
         rsi, range_position, math.log(max(volume_ratio, 1e-9)),
     )
+    if btc_bars is None:
+        return base
+    # Require an exact same-open-time BTC candle: never forward-fill or peek.
+    btc_index = next((i for i in range(len(btc_bars) - 1, -1, -1)
+                      if btc_bars[i].time == bars[end].time), None)
+    if btc_index is None or btc_index < FEATURE_LOOKBACK - 1:
+        return None
+    btc = _features(btc_bars, btc_index)
+    if btc is None:
+        return None
+    return base + (btc[2], btc[4], btc[7], btc[9])
 
 
 def _ema(values: list[float], period: int) -> float:
@@ -126,7 +137,7 @@ def _expert_prediction(current: tuple[float, ...], training: list[Sample],
             "expected_return": expected, "neighbours": len(ranked)}
 
 
-def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> list[Sample]:
+def build_samples(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,\n                  btc_bars: list[Bar] | None = None) -> list[Sample]:
     """Create labelled examples only where the complete 24-hour forward horizon exists."""
     cost = cost_bps / 10_000
     samples: list[Sample] = []
@@ -186,11 +197,11 @@ def ensemble_prediction(current: tuple[float, ...], training: list[Sample],
             "action": action}
 
 
-def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, Any]:
+def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,\n            btc_bars: list[Bar] | None = None) -> dict[str, Any]:
     """Regime-aware three-expert ensemble using only fully matured historical labels."""
     if len(bars) < FEATURE_LOOKBACK + HORIZON_BARS + MIN_TRAINING_SAMPLES:
         return {"ready": False, "reason": "insufficient_history", "bars_available": len(bars)}
-    current = _features(bars, len(bars) - 1)
+    current = _features(bars, len(bars) - 1, btc_bars)
     if current is None:
         return {"ready": False, "reason": "insufficient_features", "bars_available": len(bars)}
     samples = build_samples(bars, cost_bps)
@@ -224,7 +235,7 @@ def predict(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS) -> dict[str, An
         "latest_bar": bars[-1].time.isoformat(),
         "median_up_return": statistics.median(up_returns) if up_returns else None,
         "median_down_return": statistics.median(down_returns) if down_returns else None,
-        "model_type": "regime_aware_three_expert_ensemble",
+        "model_type": "btc_context_regime_aware_three_expert_ensemble" if btc_bars is not None else "regime_aware_three_expert_ensemble",\n        "btc_context": {"enabled": btc_bars is not None, "alignment": "exact_closed_4h_open_time", "features": ["btc_return_6x4h", "btc_return_24x4h", "btc_volatility_ratio", "btc_ema_spread"]} if btc_bars is not None else {"enabled": False},
         "regime": {"trend": trend_regime, "volatility": volatility_regime},
         "expert_votes": {name: value["action"] for name, value in experts.items()},
         "expert_expected_returns": {name: round(value["expected_return"], 8) for name, value in experts.items()},
@@ -374,7 +385,7 @@ def run_analysis() -> dict[str, Any]:
                     result["trade_plan_rejection"] = plan.get("reason", "plan_not_valid")
             else:
                 result["trade_plan"] = {"ready": False, "reason": "directional_edge_not_established"}
-            result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24)
+            result["walk_forward"] = walk_forward_backtest(bars, cost_bps, stride_bars=24, btc_bars=context_bars)
             result["trade_backtest"] = walk_forward_trade_backtest(bars, cost_bps, stride_bars=48)
             gate = trade_quality_gate(
                 result["trade_backtest"],
