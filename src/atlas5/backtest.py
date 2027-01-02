@@ -31,6 +31,9 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
     adaptive_returns: list[float] = []
     adaptive_predictions = 0
     adaptive_weights_used: dict[str, list[float]] = {name: [] for name in ("trend", "momentum", "mean_reversion")}
+    calibration_records: list[tuple[float, bool]] = []
+    brier_scores: list[float] = []
+    log_losses: list[float] = []
     for test in samples[::max(1, stride_bars)]:
         # Labels must have fully matured before the test candle closes.
         training = [sample for sample in samples if sample.time + maturity <= test.time]
@@ -55,6 +58,16 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         baseline_result = ensemble_prediction(test.features, training, cost_bps)
         adaptive_result = ensemble_prediction(test.features, training, cost_bps, expert_weights=weights)
         baseline_action = baseline_result["action"]
+        class_probabilities = baseline_result["probabilities"]
+        actual_class = test.label
+        probability_vector = [class_probabilities["up"], class_probabilities["down"], class_probabilities["flat"]]
+        actual_vector = [1.0 if actual_class == label else 0.0 for label in ("up", "down", "flat")]
+        brier_scores.append(sum((p - y) ** 2 for p, y in zip(probability_vector, actual_vector)))
+        actual_probability = max(1e-12, class_probabilities[actual_class])
+        log_losses.append(-math.log(actual_probability))
+        predicted_class = max(("up", "down", "flat"), key=lambda label: class_probabilities[label])
+        confidence = class_probabilities[predicted_class]
+        calibration_records.append((confidence, predicted_class == actual_class))
         baseline_net = test.outcome - cost if baseline_action == "LONG" else (-test.outcome - cost if baseline_action == "SHORT" else 0.0)
         tested.append({"time": test.time, "action": baseline_action, "net": baseline_net,
                        "benchmark": test.outcome, "regime": regime_key})
@@ -81,6 +94,16 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             regime_results[regime_key][name]["correct"] += int(expert_net > 0)
             prior_expert_returns.setdefault(regime_key, {}).setdefault(name, []).append(expert_net)
 
+    calibration_bins = []
+    for lower, upper in ((0.33, 0.40), (0.40, 0.50), (0.50, 0.60), (0.60, 0.70), (0.70, 1.01)):
+        bucket = [(confidence, correct) for confidence, correct in calibration_records
+                  if lower <= confidence < upper]
+        calibration_bins.append({
+            "confidence_range": [lower, min(1.0, upper)],
+            "predictions": len(bucket),
+            "mean_confidence": round(statistics.fmean(x[0] for x in bucket), 4) if bucket else None,
+            "observed_accuracy": round(statistics.fmean(float(x[1]) for x in bucket), 4) if bucket else None,
+        })
     trades = [row for row in tested if row["action"] != "WAIT"]
     returns = [row["net"] for row in trades]
     equity = peak = 1.0
@@ -120,6 +143,13 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "max_drawdown": round(drawdown, 6),
         "profit_factor": round(wins / losses, 4) if losses else (None if not wins else "infinite"),
         "benchmark_buy_hold_return": round(benchmark_equity - 1, 6),
+        "probability_calibration": {
+            "predictions": len(calibration_records),
+            "multiclass_brier_score": round(statistics.fmean(brier_scores), 6) if brier_scores else None,
+            "multiclass_log_loss": round(statistics.fmean(log_losses), 6) if log_losses else None,
+            "top_class_reliability": calibration_bins,
+            "interpretation": "Out-of-sample diagnostics only; scores do not imply calibrated probabilities.",
+        },
         "expert_oos": expert_metrics,
         "expert_oos_by_regime": regime_metrics,
         "adaptive_meta_layer": {
