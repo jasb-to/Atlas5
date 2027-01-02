@@ -105,3 +105,11 @@ def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     forecast = predict(alt, btc_bars=btc)
     assert forecast["ready"] is True
     assert forecast["training_samples"] == len(samples)
+
+
+def test_feature_lookback_optimisation_preserves_full_history_values():
+    from atlas5.research import _features
+    bars = synthetic_bars(260)
+    btc = synthetic_bars(260)
+    assert _features(bars, 200) == _features(bars[-100:], 99)
+    assert _features(bars, 200, btc) == _features(bars[-100:], 99, btc[-100:])
