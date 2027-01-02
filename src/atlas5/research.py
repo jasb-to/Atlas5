@@ -94,7 +94,39 @@ def _features(bars: list[Bar], end: int, btc_bars: list[Bar] | None = None) -> t
     btc = _features(btc_bars, btc_index)
     if btc is None:
         return None
-    return base + (btc[2], btc[4], btc[7], btc[9])
+    # Rolling return correlation uses only paired adjacent closed candles.
+    # Requiring at least half the 24 intervals avoids manufacturing correlation
+    # from sparse/misaligned markets.
+    btc_lookup = {bar.time: i for i, bar in enumerate(btc_bars)}
+    paired_asset_returns = []
+    paired_btc_returns = []
+    for j in range(max(1, end - 23), end + 1):
+        current_btc = btc_lookup.get(bars[j].time)
+        previous_btc = btc_lookup.get(bars[j - 1].time)
+        if current_btc is None or previous_btc is None:
+            continue
+        asset_previous = bars[j - 1].close
+        btc_previous = btc_bars[previous_btc].close
+        if asset_previous <= 0 or btc_previous <= 0:
+            continue
+        paired_asset_returns.append(bars[j].close / asset_previous - 1)
+        paired_btc_returns.append(btc_bars[current_btc].close / btc_previous - 1)
+    if len(paired_asset_returns) < 12:
+        return None
+    asset_mean = statistics.fmean(paired_asset_returns)
+    btc_mean = statistics.fmean(paired_btc_returns)
+    asset_sd = statistics.pstdev(paired_asset_returns)
+    btc_sd = statistics.pstdev(paired_btc_returns)
+    if asset_sd <= 1e-12 or btc_sd <= 1e-12:
+        correlation = 0.0
+    else:
+        covariance = statistics.fmean((a - asset_mean) * (b - btc_mean)
+                                      for a, b in zip(paired_asset_returns, paired_btc_returns))
+        correlation = max(-1.0, min(1.0, covariance / (asset_sd * btc_sd)))
+    relative_return_6 = base[2] - btc[2]
+    relative_return_24 = base[4] - btc[4]
+    return base + (btc[2], btc[4], btc[7], btc[9], correlation,
+                   relative_return_6, relative_return_24)
 
 
 def _ema(values: list[float], period: int) -> float:
@@ -166,9 +198,9 @@ def _distance(a: tuple[float, ...], b: tuple[float, ...], scales: tuple[float, .
 EXPERT_FEATURES = {
     # BTC context is added only for altcoin samples; index filtering below keeps
     # the same experts compatible with the original 14-feature BTC model.
-    "trend": (2, 3, 4, 8, 9, 10, 17),
-    "momentum": (0, 1, 2, 3, 5, 7, 14, 15),
-    "mean_reversion": (0, 4, 10, 11, 12, 13, 16),
+    "trend": (2, 3, 4, 8, 9, 10, 17, 20),
+    "momentum": (0, 1, 2, 3, 5, 7, 14, 15, 19),
+    "mean_reversion": (0, 4, 10, 11, 12, 13, 16, 18, 20),
 }
 
 
