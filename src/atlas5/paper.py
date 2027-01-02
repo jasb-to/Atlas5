@@ -80,6 +80,12 @@ def run_paper()->dict[str,Any]:
           "select":"*","order":"opened_at.desc","limit":"1"})
         if opened:
             pos=opened[0]
+            # Recover an ENTRY event/alert if a prior run persisted the position
+            # but stopped before recording its first event. The event key makes
+            # this safe on every subsequent pass.
+            _event(db, pos, "ENTRY", pos.get("opened_at") or bar_time,
+                   "Promoted signal filled at next 4H candle open",
+                   float(pos["entry_price"]), 1, None, pos.get("plan") or {})
             if pos.get("last_managed_bar")==bar_time: continue
             managed=manage_open_trade(bars,""+pos["side"],float(pos["entry_price"]),
               float(pos["current_stop"]),float(pos["target1"]),
