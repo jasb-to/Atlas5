@@ -42,14 +42,15 @@ def test_paper_learning_uses_only_prior_closed_positions_in_same_regime():
         {"trend": "BULLISH", "volatility": "NORMAL"},
         now,
     )
-    assert result["enabled"] is True
+    assert result["enabled"] is False
+    assert result["diagnostic_only"] is True
+    assert result["reason"] == "counterfactual_expert_attribution_not_validated"
     assert result["eligible_closed_trades"] == 30
     assert result["ignored"]["not_closed"] == 1
     assert result["ignored"]["after_cutoff"] == 1
-    assert result["weights"]["trend"] > result["weights"]["momentum"]
-    assert result["weights"]["mean_reversion"] > result["weights"]["momentum"]
-    assert abs(sum(result["weights"].values()) - 1.0) < 1e-9
-    assert all(0.20 <= value <= 0.60 for value in result["weights"].values())
+    assert result["diagnostic_expert_mean_attributed_net_return"]["trend"] > 0
+    assert result["diagnostic_expert_mean_attributed_net_return"]["momentum"] < 0
+    assert all(abs(value - 1 / 3) < 1e-9 for value in result["weights"].values())
 
 
 def test_paper_learning_falls_back_to_equal_weights_with_insufficient_history():
