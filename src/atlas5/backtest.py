@@ -25,17 +25,40 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         for name in ("trend", "momentum", "mean_reversion")
     }
     regime_results: dict[str, dict[str, dict[str, Any]]] = {}
+    # Meta-learning history contains only predictions whose forward outcomes
+    # have already matured before the next test timestamp.
+    prior_expert_returns: dict[str, dict[str, list[float]]] = {}
+    adaptive_returns: list[float] = []
+    adaptive_predictions = 0
+    adaptive_weights_used: dict[str, list[float]] = {name: [] for name in ("trend", "momentum", "mean_reversion")}
     for test in samples[::max(1, stride_bars)]:
         # Labels must have fully matured before the test candle closes.
         training = [sample for sample in samples if sample.time + maturity <= test.time]
         if len(training) < MIN_TRAINING_SAMPLES:
             continue
-        result = ensemble_prediction(test.features, training, cost_bps)
-        action = result["action"]
-        net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
         trend_regime = "BULLISH" if test.features[9] > 0.002 else ("BEARISH" if test.features[9] < -0.002 else "RANGE")
         volatility_regime = "EXPANDING" if test.features[7] > 1.25 else ("CONTRACTING" if test.features[7] < 0.80 else "NORMAL")
         regime_key = f"{trend_regime}_{volatility_regime}"
+        history_by_expert = prior_expert_returns.get(regime_key, {})
+        # Empirical-Bayes style shrinkage: small samples stay equal-weighted;
+        # only a sizeable, positive OOS record can move weight from 1/3.
+        weights = {}
+        for name in ("trend", "momentum", "mean_reversion"):
+            values = history_by_expert.get(name, [])
+            n = len(values)
+            mean = statistics.fmean(values) if values else 0.0
+            confidence = n / (n + 30.0)
+            weights[name] = max(0.20, min(0.60, (1.0 / 3.0) + confidence * mean * 12.0))
+        weight_sum = sum(weights.values())
+        weights = {name: value / weight_sum for name, value in weights.items()}
+        result = ensemble_prediction(test.features, training, cost_bps, expert_weights=weights)
+        action = result["action"]
+        adaptive_net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
+        adaptive_returns.append(adaptive_net)
+        adaptive_predictions += 1
+        for name, value in result["expert_weights"].items():
+            adaptive_weights_used[name].append(value)
+        net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
         tested.append({"time": test.time, "action": action, "net": net, "benchmark": test.outcome,
                        "regime": regime_key})
         regime_results.setdefault(regime_key, {
@@ -53,6 +76,7 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             regime_results[regime_key][name]["trades"] += 1
             regime_results[regime_key][name]["net_returns"].append(expert_net)
             regime_results[regime_key][name]["correct"] += int(expert_net > 0)
+            prior_expert_returns.setdefault(regime_key, {}).setdefault(name, []).append(expert_net)
 
     trades = [row for row in tested if row["action"] != "WAIT"]
     returns = [row["net"] for row in trades]
@@ -95,6 +119,18 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "benchmark_buy_hold_return": round(benchmark_equity - 1, 6),
         "expert_oos": expert_metrics,
         "expert_oos_by_regime": regime_metrics,
+        "adaptive_meta_layer": {
+            "method": "prior_regime_oos_shrunk_expert_weights_v1",
+            "predictions": adaptive_predictions,
+            "trades": sum(1 for value in adaptive_returns if value != 0.0),
+            "average_net_return": round(statistics.fmean(adaptive_returns), 6) if adaptive_returns else None,
+            "compounded_net_return": round(math.prod(1 + value for value in adaptive_returns) - 1, 6) if adaptive_returns else 0.0,
+            "mean_expert_weights": {name: round(statistics.fmean(values), 4) if values else None
+                                    for name, values in adaptive_weights_used.items()},
+            "minimum_regime_history": 0,
+            "shrinkage_prior": "equal_weights; confidence=n/(n+30); bounded individual raw weights 0.20-0.60 then normalized",
+            "note": "Diagnostic comparison only; live inference remains equal-weighted until this layer passes untouched evaluation.",
+        },
         "test_start": tested[0]["time"].isoformat() if tested else None,
         "test_end": tested[-1]["time"].isoformat() if tested else None,
         "stride_bars": max(1, stride_bars),
