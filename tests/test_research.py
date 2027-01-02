@@ -115,3 +115,25 @@ def test_feature_lookback_optimisation_preserves_full_history_values():
     btc_window = btc[101:201]
     assert _features(bars, 200) == _features(window, 99)
     assert _features(bars, 200, btc) == _features(window, 99, btc_window)
+
+
+
+def test_4h_freshness_rejects_missing_and_stale_candles():
+    from atlas5.research import _freshness_status
+
+    bars = synthetic_bars(60)
+    closed_at = bars[-1].time + timedelta(hours=4)
+    assert _freshness_status(bars, closed_at) is None
+    stale = _freshness_status(bars, closed_at + timedelta(hours=7))
+    assert stale["status"] == "STALE_4H_DATA"
+    assert stale["bars_available"] == len(bars)
+    missing = _freshness_status([], closed_at)
+    assert missing["status"] == "NO_CANDLES"
+
+
+def test_4h_freshness_allows_small_scheduling_delay():
+    from atlas5.research import _freshness_status
+
+    bars = synthetic_bars(60)
+    closed_at = bars[-1].time + timedelta(hours=4)
+    assert _freshness_status(bars, closed_at + timedelta(minutes=90)) is None
