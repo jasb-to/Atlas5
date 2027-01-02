@@ -48,3 +48,23 @@ def test_insufficient_history_does_not_emit_warning():
     result = assess_early_opportunity(bars(30))
     assert result["ready"] is False
     assert result["status"] == "INSUFFICIENT_HISTORY"
+
+
+def test_feature_window_rejects_missing_hour():
+    data = bars()
+    broken = list(data)
+    item = broken[80]
+    broken[80] = HourBar(item.time + timedelta(hours=2), item.open,
+                         item.high, item.low, item.close, item.volume)
+    assert opportunity_features(broken, 100) is None
+
+
+def test_forward_labels_do_not_bridge_missing_hours():
+    data = bars()
+    broken = list(data)
+    item = broken[100]
+    broken[100] = HourBar(item.time + timedelta(hours=2), item.open,
+                          item.high, item.low, item.close, item.volume)
+    samples = build_opportunity_samples(broken)
+    assert all(sample.time != broken[88].time for sample in samples)
+    assert all(sample.time != broken[100].time for sample in samples)
