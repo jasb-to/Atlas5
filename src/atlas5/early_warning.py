@@ -148,3 +148,78 @@ def assess_early_opportunity(
         "advisory_only": True,
         "execution_allowed": False,
     }
+
+
+def run_early_warning() -> dict[str, Any]:
+    """Fetch closed Kraken 1H candles and persist advisory-only observations."""
+    import json
+    import os
+    import urllib.parse
+    import urllib.request
+    from datetime import timezone
+    from atlas5.market_data import DataError, SupabaseRest
+
+    db = SupabaseRest(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""))
+    pairs_raw = os.getenv("ATLAS5_PAIRS") or "XBT/USD,ETH/USD,SOL/USD,SUI/USD,HYPE/USD,NEAR/USD,DOGE/USD,LINK/USD"
+    pairs = [pair.strip() for pair in pairs_raw.split(",") if pair.strip()]
+    cost_bps = float(os.getenv("ATLAS5_ROUND_TRIP_COST_BPS") or str(COST_BPS_DEFAULT))
+    output: dict[str, Any] = {}
+    for pair in pairs:
+        query = urllib.parse.urlencode({
+            "venue": "eq.kraken", "pair": f"eq.{pair}",
+            "interval_minutes": "eq.60",
+            "select": "open_time,open,high,low,close,volume",
+            "order": "open_time.desc", "limit": "5000",
+        })
+        request = urllib.request.Request(f"{db.base}/market_candles?{query}", headers={
+            "apikey": db.key, "Authorization": f"Bearer {db.key}",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                rows = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            raise DataError(f"Could not read 1H early-warning bars for {pair}: {exc}") from exc
+        if not isinstance(rows, list):
+            raise DataError(f"Unexpected 1H candle response for {pair}")
+        rows.reverse()
+        parsed = [HourBar(
+            datetime.fromisoformat(row["open_time"].replace("Z", "+00:00")).astimezone(timezone.utc),
+            float(row["open"]), float(row["high"]), float(row["low"]),
+            float(row["close"]), float(row["volume"]),
+        ) for row in rows]
+        result = assess_early_opportunity(parsed, cost_bps)
+        output[pair] = result
+        if result.get("ready"):
+            latest = parsed[-1].time
+            decision_time = latest + timedelta(hours=1)
+            row = {
+                "symbol": pair.split("/")[0], "timeframe": "1h",
+                "decision_time": decision_time.isoformat(), "bar_open_time": latest.isoformat(),
+                "action": "WAIT", "confidence": max(result["probability_long"], result["probability_short"], result["probability_flat"]),
+                "probability_long": result["probability_long"],
+                "probability_short": result["probability_short"],
+                "probability_wait": result["probability_flat"],
+                "thesis": f"Advisory early-opportunity scan: {result['status']} / {result['direction']}. No execution permitted.",
+                "evidence_for": {"model": "atlas5_1h_early_opportunity", "revision": "0.1.0",
+                                 "early_warning": result, "advisory_only": True},
+                "counterarguments": ["1H early warning is advisory and is not a trade approval."],
+                "invalidation": "Reassess on the next fully closed 1H candle.",
+                "what_changes_my_mind": "New closed 1H evidence changes the analogue distribution.",
+                "model_id": "atlas5_1h_early_opportunity", "model_revision": "0.1.0",
+                "prompt_version": "causal_1h_early_warning_v1",
+                "bars_available": len(parsed),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            body = json.dumps(row).encode()
+            url = f"{db.base}/atlas5_decisions?on_conflict=symbol%2Ctimeframe%2Cdecision_time"
+            req = urllib.request.Request(url, data=body, method="POST", headers={
+                "apikey": db.key, "Authorization": f"Bearer {db.key}",
+                "Content-Type": "application/json",
+                "Prefer": "resolution=merge-duplicates,return=minimal",
+            })
+            try:
+                with urllib.request.urlopen(req, timeout=30) as response:
+                    response.read()
+            except Exception as exc:
+                raise DataError(f"Could not persist 1H early warning for {pair}: {exc}") from exc
+    return output
