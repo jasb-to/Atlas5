@@ -51,21 +51,24 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             weights[name] = max(0.20, min(0.60, (1.0 / 3.0) + confidence * mean * 12.0))
         weight_sum = sum(weights.values())
         weights = {name: value / weight_sum for name, value in weights.items()}
-        result = ensemble_prediction(test.features, training, cost_bps, expert_weights=weights)
-        action = result["action"]
-        adaptive_net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
+        # Keep the equal-weight ensemble as the untouched comparator.
+        baseline_result = ensemble_prediction(test.features, training, cost_bps)
+        adaptive_result = ensemble_prediction(test.features, training, cost_bps, expert_weights=weights)
+        baseline_action = baseline_result["action"]
+        baseline_net = test.outcome - cost if baseline_action == "LONG" else (-test.outcome - cost if baseline_action == "SHORT" else 0.0)
+        tested.append({"time": test.time, "action": baseline_action, "net": baseline_net,
+                       "benchmark": test.outcome, "regime": regime_key})
+        adaptive_action = adaptive_result["action"]
+        adaptive_net = test.outcome - cost if adaptive_action == "LONG" else (-test.outcome - cost if adaptive_action == "SHORT" else 0.0)
         adaptive_returns.append(adaptive_net)
         adaptive_predictions += 1
-        for name, value in result["expert_weights"].items():
+        for name, value in adaptive_result["expert_weights"].items():
             adaptive_weights_used[name].append(value)
-        net = test.outcome - cost if action == "LONG" else (-test.outcome - cost if action == "SHORT" else 0.0)
-        tested.append({"time": test.time, "action": action, "net": net, "benchmark": test.outcome,
-                       "regime": regime_key})
         regime_results.setdefault(regime_key, {
             name: {"trades": 0, "net_returns": [], "correct": 0}
             for name in ("trend", "momentum", "mean_reversion")
         })
-        for name, expert in result["experts"].items():
+        for name, expert in baseline_result["experts"].items():
             expert_action = expert["action"]
             if expert_action == "WAIT":
                 continue
@@ -123,8 +126,11 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
             "method": "prior_regime_oos_shrunk_expert_weights_v1",
             "predictions": adaptive_predictions,
             "trades": sum(1 for value in adaptive_returns if value != 0.0),
-            "average_net_return": round(statistics.fmean(adaptive_returns), 6) if adaptive_returns else None,
+            "average_net_return_per_prediction": round(statistics.fmean(adaptive_returns), 6) if adaptive_returns else None,
+            "average_net_return_per_trade": round(statistics.fmean([value for value in adaptive_returns if value != 0.0]), 6) if any(value != 0.0 for value in adaptive_returns) else None,
             "compounded_net_return": round(math.prod(1 + value for value in adaptive_returns) - 1, 6) if adaptive_returns else 0.0,
+            "equal_weight_baseline_average_net_return_per_prediction": round(statistics.fmean([row["net"] for row in tested]), 6) if tested else None,
+            "equal_weight_baseline_compounded_net_return": round(math.prod(1 + row["net"] for row in tested) - 1, 6) if tested else 0.0,
             "mean_expert_weights": {name: round(statistics.fmean(values), 4) if values else None
                                     for name, values in adaptive_weights_used.items()},
             "minimum_regime_history": 0,
