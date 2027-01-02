@@ -67,6 +67,12 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         trend_regime = "BULLISH" if test.features[9] > 0.002 else ("BEARISH" if test.features[9] < -0.002 else "RANGE")
         volatility_regime = "EXPANDING" if test.features[7] > 1.25 else ("CONTRACTING" if test.features[7] < 0.80 else "NORMAL")
         regime_key = f"{trend_regime}_{volatility_regime}"
+        if len(test.features) > 18:
+            btc_trend = "BULLISH" if test.features[18] > 0.002 else ("BEARISH" if test.features[18] < -0.002 else "RANGE")
+            btc_volatility = "EXPANDING" if test.features[17] > 1.25 else ("CONTRACTING" if test.features[17] < 0.80 else "NORMAL")
+            btc_regime = f"{btc_trend}_{btc_volatility}"
+        else:
+            btc_regime = "NOT_APPLICABLE"
         history_by_expert = prior_expert_returns.get(regime_key, {})
         # Empirical-Bayes style shrinkage: small samples stay equal-weighted;
         # only a sizeable, positive OOS record can move weight from 1/3.
@@ -95,7 +101,7 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         calibration_records.append((confidence, predicted_class == actual_class))
         baseline_net = test.outcome - cost if baseline_action == "LONG" else (-test.outcome - cost if baseline_action == "SHORT" else 0.0)
         tested.append({"time": test.time, "action": baseline_action, "net": baseline_net,
-                       "benchmark": test.outcome, "regime": regime_key})
+                       "benchmark": test.outcome, "regime": regime_key, "btc_regime": btc_regime})
         adaptive_action = adaptive_result["action"]
         adaptive_net = test.outcome - cost if adaptive_action == "LONG" else (-test.outcome - cost if adaptive_action == "SHORT" else 0.0)
         adaptive_returns.append(adaptive_net)
@@ -135,6 +141,26 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         side: _side_summary([row["net"] for row in trades if row["action"] == side])
         for side in ("LONG", "SHORT")
     }
+    # Directional diagnostics are split by asset regime, BTC regime, and
+    # chronological thirds. They do not alter inference or promotion rules.
+    directional_by_regime: dict[str, dict[str, list[float]]] = {}
+    directional_by_btc_regime: dict[str, dict[str, list[float]]] = {}
+    for row in trades:
+        directional_by_regime.setdefault(row["regime"], {"LONG": [], "SHORT": []})[row["action"]].append(row["net"])
+        directional_by_btc_regime.setdefault(row["btc_regime"], {"LONG": [], "SHORT": []})[row["action"]].append(row["net"])
+    def directional_summary(groups: dict[str, dict[str, list[float]]]) -> dict[str, Any]:
+        return {regime: {side: _side_summary(values) for side, values in sides.items()}
+                for regime, sides in groups.items()}
+    chronological_splits: dict[str, Any] = {}
+    split_size = max(1, math.ceil(len(trades) / 3))
+    for split_index, label in enumerate(("early", "middle", "late")):
+        segment = trades[split_index * split_size:(split_index + 1) * split_size]
+        chronological_splits[label] = {
+            "test_start": segment[0]["time"].isoformat() if segment else None,
+            "test_end": segment[-1]["time"].isoformat() if segment else None,
+            "by_side": {side: _side_summary([row["net"] for row in segment if row["action"] == side])
+                        for side in ("LONG", "SHORT")},
+        }
     equity = peak = 1.0
     drawdown = 0.0
     for value in returns:
@@ -172,6 +198,9 @@ def walk_forward_backtest(bars: list[Bar], cost_bps: float = DEFAULT_COST_BPS,
         "max_drawdown": round(drawdown, 6),
         "profit_factor": round(wins / losses, 4) if losses else (None if not wins else "infinite"),
         "out_of_sample_by_side": side_metrics,
+        "directional_by_asset_regime": directional_summary(directional_by_regime),
+        "directional_by_btc_regime": directional_summary(directional_by_btc_regime),
+        "directional_chronological_splits": chronological_splits,
         "benchmark_buy_hold_return": round(benchmark_equity - 1, 6),
         "probability_calibration": {
             "predictions": len(calibration_records),
