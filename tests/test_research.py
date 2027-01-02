@@ -93,3 +93,12 @@ def test_btc_context_requires_exact_timestamp_and_adds_causal_features():
     assert features[14:] == _features(btc, 80)[2:3] + _features(btc, 80)[4:5] + _features(btc, 80)[7:8] + _features(btc, 80)[9:10]
     shifted = [Bar(row.time + timedelta(hours=4), row.open, row.high, row.low, row.close, row.volume) for row in btc]
     assert _features(alt, 80, shifted) is None
+
+    # Historical training examples and current inference must use the same
+    # 18-dimensional, exact-timestamp BTC-aware representation.
+    samples = build_samples(alt, btc_bars=btc)
+    assert samples and all(len(sample.features) == 18 for sample in samples)
+    assert build_samples(alt, btc_bars=shifted) == []
+    forecast = predict(alt, btc_bars=btc)
+    assert forecast["ready"] is True
+    assert forecast["training_samples"] == len(samples)
