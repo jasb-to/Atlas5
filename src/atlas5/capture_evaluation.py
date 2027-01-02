@@ -21,7 +21,7 @@ from atlas5.early_warning import (
 from atlas5.market_data import DataError, SupabaseRest
 
 EVALUATION_FRACTION = 0.60
-EVALUATION_STRIDE = HORIZON
+EVALUATION_STRIDE = 1
 VOLATILITY_MULTIPLE = 1.5
 MIN_EVENT_THRESHOLD = 0.012
 
@@ -90,7 +90,12 @@ def evaluate_opportunity_capture(
     evaluation_fraction: float = EVALUATION_FRACTION,
     stride: int = EVALUATION_STRIDE,
 ) -> dict[str, Any]:
-    """Expanding-window walk-forward score of warning precision and missed moves."""
+    """Expanding-window walk-forward score at hourly decision points by default.
+
+Each positive label is a 12-hour opportunity window, not a unique market episode;
+windows overlap by design when stride=1. Recall therefore measures covered
+opportunity windows, not the percentage of distinct trend episodes captured.
+"""
     if not 0.5 <= evaluation_fraction < 1 or stride < 1:
         raise ValueError("Invalid walk-forward evaluation settings")
     if len(bars) < LOOKBACK + HORIZON + MIN_SAMPLES + 10:
@@ -100,7 +105,7 @@ def evaluate_opportunity_capture(
                 int(len(bars) * evaluation_fraction))
     warning_count = correct_warnings = false_warnings = 0
     event_count = detected_events = missed_events = 0
-    delays: list[int] = []
+    hours_to_hit: list[int] = []
     remaining_moves: list[float] = []
     scored = 0
     for index in range(start, len(bars) - HORIZON, stride):
@@ -122,7 +127,7 @@ def evaluate_opportunity_capture(
             event_count += 1
             if warning == event["direction"]:
                 detected_events += 1
-                delays.append(int(event["hit_hours"]))
+                hours_to_hit.append(int(event["hit_hours"]))
                 remaining_moves.append(float(event["excursion"]))
             else:
                 missed_events += 1
@@ -150,12 +155,12 @@ def evaluate_opportunity_capture(
         "false_warnings": false_warnings,
         "warning_precision": round(correct_warnings / warning_count, 4) if warning_count else None,
         "false_warning_rate": round(false_warnings / warning_count, 4) if warning_count else 0.0,
-        "significant_events": event_count,
+        "significant_opportunity_windows": event_count,
         "detected_events": detected_events,
         "missed_events": missed_events,
-        "event_recall": round(detected_events / event_count, 4) if event_count else None,
-        "average_detection_delay_hours": round(statistics.fmean(delays), 2) if delays else None,
-        "average_remaining_move_at_warning": round(statistics.fmean(remaining_moves), 6) if remaining_moves else None,
+        "opportunity_window_recall": round(detected_events / event_count, 4) if event_count else None,
+        "average_hours_to_threshold_hit": round(statistics.fmean(hours_to_hit), 2) if hours_to_hit else None,
+        "average_forward_excursion_after_warning": round(statistics.fmean(remaining_moves), 6) if remaining_moves else None,
         "cost_bps_round_trip": cost_bps,
     }
 
