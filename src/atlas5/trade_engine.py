@@ -72,7 +72,7 @@ def build_trade_plan(bars: Sequence[Any], side: str, cost_bps: float = 60.0,
     from atlas5.research import _series_contiguous
     for index in range(99, len(bars) - horizon_bars):
         features = _features(bars, index)
-        if features is not None and _series_contiguous(list(bars), index, index + horizon_bars):
+        if features is not None and _series_contiguous(bars, index, index + horizon_bars):
             candidates.append((index, features))
     if len(candidates) < min_analogue_count:
         return {"ready": False, "reason": "insufficient_matured_analogues"}
